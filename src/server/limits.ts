@@ -1,4 +1,4 @@
-/** Admission control (SPEC §7): kill switch, per-user daily cap, global concurrency (with a queue position). */
+/** Admission control: kill switch, per-user daily cap, global concurrency (with a queue position). */
 import { randomBytes } from "node:crypto";
 import { config } from "../core/config.js";
 import { liveSessions } from "../core/session.js";

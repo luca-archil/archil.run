@@ -1,35 +1,51 @@
 # archil.run
 
-Paste a public GitHub repo, get a live terminal in ~1.5 s with the code cloned and dependencies installed.
+Paste a public GitHub repo and get a live terminal with the code cloned and the dependencies installed, powered by
+[Archil](https://archil.com) disks.
 
 ## How it works
 
-Two modes; **serverless is the default**.
+**Every repo lives on its own named Archil disk** (`ar-repo-…`, visible on the Archil console's Disks page). The first
+visit sets it up once: clone, detect the stack (npm / pnpm / yarn / uv / Poetry / requirements / setup.py), and install
+the dependencies, all onto the disk. Python repos also get their interpreter and `uv` stored on the disk, so the disk
+works in any VM image. Everyone after that starts from the same disk, read-only. Nothing is cloned or installed per visitor.
+
+Visitors choose how to run it:
 
 ### Serverless (default)
-- Each repo lives on a **named Archil disk** (`ar-repo-…`, visible in the Archil console). Warm-up runs two exec calls:
-  clone, then install.
-- A visitor gets their own small disk (`ar-me-…`, ~90 ms). **Every command boots a fresh microVM** (`archil.exec`) with the
-  repo disk mounted read-only and the visitor's disk read-write, runs, and is deleted. Edits, `cd` and `export` persist on the
-  visitor's disk between VMs. Nothing runs between commands.
-- Limits: 5 minutes per command, no servers/ports. Use full machine mode for those.
+- **Every command boots a fresh microVM** (`archil.exec`) with the repo disk mounted read-only, runs, and is deleted.
+  Nothing runs between commands.
+- Each visitor gets a small scratch disk (`ar-me-…`, created in ~0.1 s). An overlay layer saves edits, deletes, `cd`,
+  `export` and aliases there between VMs.
+- Terminal in ~0.1 s; ~0.3 s of VM start per command; costs nothing while you read.
+- Limits: 5 minutes per command, no servers or open ports, no background processes.
 
-### Full machine (fork architecture)
+### Full machine
+- **One long-running sandbox per visitor**, booted from a snapshot image (`images.build()`), with the **same repo disk
+  mounted read-only** and an overlay for the visitor's changes. Terminal in ~1–3 s.
+- A normal shell: instant commands, tab completion, background jobs, dev servers, long commands.
+- Billed per hour while it runs; one sandbox per visitor, capped (others wait in a queue).
+- The sandbox is deleted when you leave, go idle (10 min) or hit the hard cap (30 min).
 
-- **Warm-up (first visit):** a *golden* sandbox clones the repo to `/workspace/repo`, detects the stack, installs
-  dependencies as an unprivileged `visitor` user with no credentials present, writes `/workspace/.archilrun/manifest.json`,
-  then **stops**. Stopping checkpoints its root disk.
-- **Session (every visit after):** `fork()` of the stopped golden gives a copy-on-write branch of that disk, booted as a fresh
-  sandbox. The browser's terminal is a PTY in the fork, streamed through the orchestrator. On leave, idle (10 min) or the
-  hard cap (30 min), the fork is deleted.
-- **Safety:** code only ever stops or deletes sandboxes **and disks** whose IDs it recorded at creation (`src/core/archil.ts`
-  ownership guard). It never lists sandboxes or disks to pick targets. The Archil workspace is shared.
+`/compare` on the site shows the trade-offs side by side, with live medians from real sessions.
+
+### Guided tours
+Each repo gets a short tour: a few Archil steps plus repo-specific commands written by Claude. Every proposed
+command is run once in a throwaway VM before visitors see it. Failing commands go back to Claude once, and only passing
+steps are kept. Without an Anthropic key, a heuristic tour is used.
+
+### Safety
+The Archil workspace may be shared with other people's work, so the code only ever stops or deletes sandboxes **and
+disks** whose IDs it recorded when it created them, after re-checking the live name (`ar-` prefix) and, for sandboxes,
+the `app=archil-run` label (`src/core/archil.ts`). It never lists sandboxes or disks to choose what to act on. Visitor
+code runs as an unprivileged user, the repo disk is mounted read-only (enforced even against root in the VM), and egress
+is limited to package registries and git hosts.
 
 ## Run locally
 
 ```sh
-. ~/.nvm/nvm.sh                      # Node 22.23 via nvm
-cp .env.example .env                 # ARCHIL_API_KEY, ARCHIL_REGION, ORCHESTRATOR_SECRET
+. ~/.nvm/nvm.sh                      # Node 22+ via nvm
+cp .env.example .env                 # ARCHIL_API_KEY, ARCHIL_REGION, ORCHESTRATOR_SECRET (+ optional keys)
 npm install && (cd web && npm install)
 cp web/.env.local.example web/.env.local   # same ORCHESTRATOR_SECRET
 
@@ -37,30 +53,37 @@ npm run orchestrator                 # :8787
 (cd web && npm run dev)              # :3000
 ```
 
-Without GitHub OAuth / Turnstile keys, the web app runs in dev mode (no sign-in, no bot check). In production it refuses sessions until they're set.
+Optional: `ANTHROPIC_API_KEY` (Claude-written tours) and `GITHUB_TOKEN` (higher GitHub API rate limits; clones stay
+anonymous). Without GitHub OAuth / Turnstile keys, the web app runs in dev mode (no sign-in, no bot check). In
+production it refuses sessions until they're set.
+
+The orchestrator holds WebSockets, so it needs a long-running host (a VM, Fly.io, Render, …). The web app can run on
+Vercel.
 
 ## Scripts
 
 | | |
 |---|---|
-| `npm run m0` | M0 smoke test: golden → 3 forks → isolation check → cleanup |
-| `npm run session -- <url> [--exec "cmd"]` | M1 CLI: warm if needed, open a session in your terminal (Ctrl-] to end) |
+| `npm run session -- <url> [--exec "cmd"]` | CLI: set up the repo if needed, open a full-machine session in your terminal (Ctrl-] to end) |
 | `npm run e2e -- <owner/repo> ["cmd"]` | Orchestrator WebSocket end-to-end test |
-| `npm run gallery:check [-- owner/repo …]` | Pre-warm gallery repos and run their test commands |
-| `npm run tour:e2e -- <owner/repo>` | Runs every test-drive step and checks it auto-completes |
-| `npm run tour:e2e -- <owner/repo> --serverless` | Same, in serverless mode |
+| `npm run tour:e2e -- <owner/repo> [--serverless]` | Runs every tour step and checks it completes |
 | `npm run keys:e2e` | Serverless terminal: typing, history, REPL, Ctrl-C, exit |
+| `npm run gallery:check [-- owner/repo …]` | Set up gallery repos and run their test commands |
+| `npm run sweep -- [--out f.json] owner/repo …` | Compatibility sweep: set up each repo and run its tour (`--cleanup` removes their disks) |
 | `npm run disk:peek -- <owner/repo> ["cmd"]` | Read-only look at one of our repo disks |
 | `npm run probe:exec` / `probe:exec2` | Serverless feasibility probes (create and delete their own `ar-probe-*` disks) |
+| `npm run probe:sandbox -- <owner/repo> [build:<image>]` | Full-machine probe: two of our own sandboxes mount a repo disk read-only, then are deleted |
 | `npm test` | Unit tests |
 
 ## Layout
 
 ```
-src/core/      archil.ts (client + ownership guard), warmup.ts, session.ts, refresh.ts, events.ts,
-               markers.ts (prompt-hook parsing), manifest.ts (stack detection, shell rc), network.ts (egress), store.ts
-src/server/    orchestrator HTTP + WebSocket, limits/queue, views, session tokens
-src/cli/       M1 session CLI
-web/           Next.js app (home, /gh/<owner>/<repo>, /stats, /admin)
-data/          gallery.json (curated repos shown on the home page)
+src/core/             archil.ts (client + ownership guard), session.ts (full machine), image.ts (sandbox image),
+                      manifest.ts (stack detection, install plans), tour.ts (Claude tours), refresh.ts, store.ts,
+                      events.ts, markers.ts (prompt markers), network.ts (egress), github.ts, config.ts
+src/core/serverless/  warmup.ts (repo disk setup), session.ts (a VM per command), scripts.ts (in-VM shell), verify.ts
+src/server/           orchestrator HTTP + WebSocket, limits/queue, views, session tokens
+src/cli/              session CLI
+web/                  Next.js app (home, /gh/<owner>/<repo>, /compare, /stats, /admin)
+data/                 gallery.json (curated repos shown first on the home page)
 ```

@@ -44,14 +44,12 @@ export interface Tour {
 
 export interface RepoView {
   key: string;
+  /** The repo disk's status (both modes run on it). */
   status: RepoStatus;
-  refreshing: boolean;
+  /** A newer commit exists than the one on the disk. */
   behind: boolean;
-  sha?: string;
-  checkpoint?: string;
-  readyAt?: string;
-  error?: string;
-  manifest?: Manifest;
+  /** A new disk for the newer commit is being set up in the background. */
+  refreshing: boolean;
   tour?: Tour;
   /** The same tour, told for serverless mode. */
   tourServerless?: Tour;

@@ -1,6 +1,6 @@
 /**
  * M1: `npm run session -- <github-url> [--exec "<command>"] [--gallery]`
- * Warms the repo up if needed, forks a session, and attaches your terminal to the sandbox shell.
+ * Sets the repo up on its Archil disk if needed, boots a full-machine sandbox, and attaches your terminal to its shell.
  * With --exec, runs one command non-interactively, prints its exit code and timings, then ends.
  * Ctrl-] ends an interactive session (or type `exit`).
  */

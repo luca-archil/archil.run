@@ -1,11 +1,8 @@
-/** Layout on the golden sandbox's root disk (forked per visitor). SPEC §4, with $DISK = /workspace. */
-export const DISK = "/workspace";
-export const REPO_DIR = `${DISK}/repo`;
-export const META_DIR = `${DISK}/.archilrun`;
-export const MANIFEST_PATH = `${META_DIR}/manifest.json`;
-export const INSTALL_LOG = `${META_DIR}/install.log`;
-export const EVENTS_LOG = `${META_DIR}/events.jsonl`;
-export const BASHRC = `${META_DIR}/bashrc`;
+/**
+ * Where visitors see the repo, in exec VMs and full-machine sandboxes alike: an overlay over the repo's Archil disk
+ * (see serverless/scripts.ts). Install paths baked into venvs point here, so it must not change.
+ */
+export const REPO_DIR = "/workspace/repo";
 
 export type Stack = "node-pnpm" | "node-yarn" | "node-npm" | "python-uv" | "python-requirements" | "plain";
 
@@ -30,7 +27,7 @@ export interface Manifest {
   createdAt: string;
 }
 
-/** SPEC §5 detection table, first match wins. `files` = top-level entries of the repo. */
+/** Stack detection, first match wins. `files` = top-level entries of the repo. */
 export function detectStack(files: Set<string>): Stack {
   if (files.has("pnpm-lock.yaml")) return "node-pnpm";
   if (files.has("yarn.lock")) return "node-yarn";
@@ -41,7 +38,7 @@ export function detectStack(files: Set<string>): Stack {
 }
 
 export interface InstallPlan {
-  /** Tooling to set up before install (runs as root in the golden sandbox, no secrets). */
+  /** Tooling to set up before install (runs as root in the warm-up VM, no secrets). */
   setup: string | null;
   install: string | null;
   scriptsIgnored: boolean;
@@ -55,7 +52,7 @@ export function installPlan(stack: Stack, files: Set<string>): InstallPlan {
   const venvEnv = { VIRTUAL_ENV: `${REPO_DIR}/.venv`, PATH: `${REPO_DIR}/.venv/bin:${REPO_DIR}/node_modules/.bin:$PATH` };
   const nodeEnv = {
     PATH: `${REPO_DIR}/node_modules/.bin:$PATH`,
-    npm_config_cache: `${DISK}/deps/npm-cache`,
+    npm_config_cache: "/tmp/h/.npm",
     NPM_CONFIG_UPDATE_NOTIFIER: "false",
     NPM_CONFIG_FUND: "false",
   };
@@ -129,7 +126,7 @@ export function installPlan(stack: Stack, files: Set<string>): InstallPlan {
 /**
  * Shell rc for session shells. PROMPT_COMMAND emits an OSC 777 marker before every prompt:
  *   ESC ] 777 ; archilrun ; <exit> ; <history#> ; <base64 cwd> ; <base64 last command> BEL
- * The orchestrator strips these, so the browser never sees them (SPEC §3 rule 4). The command text is
+ * The orchestrator strips these, so the browser never sees them. The command text is
  * used in memory to tick off tour steps and is never stored.
  */
 export function bashrc(env: Record<string, string>): string {

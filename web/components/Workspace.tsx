@@ -88,7 +88,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
   const [tree, setTree] = useState<TreeEntry[] | undefined>();
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [warmStepLabel, setWarmStepLabel] = useState<string | undefined>();
-  const [goldenOverride, setGoldenOverride] = useState<DiskState["golden"]["status"] | null>(null);
+  const [repoOverride, setRepoOverride] = useState<DiskState["repo"]["status"] | null>(null);
   const [drawer, setDrawer] = useState<Drawer | null>(null);
   const [scratch, setScratch] = useState<DiskState["scratch"]>({ status: "none" });
   const [repoDiskName, setRepoDiskName] = useState<string | undefined>();
@@ -132,14 +132,14 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
 
   // The tour is generated in the background on first view; poll briefly until it lands.
   useEffect(() => {
-    if (tour || !(view.manifest ?? view.serverless?.manifest)) return;
+    if (tour || !view.serverless?.manifest) return;
     let n = 0;
     const id = setInterval(() => {
       if (++n > 10) clearInterval(id);
       void refreshView();
     }, 2500);
     return () => clearInterval(id);
-  }, [tour, view.manifest, view.serverless?.manifest, refreshView]);
+  }, [tour, view.serverless?.manifest, refreshView]);
 
   const start = useCallback(async () => {
     if (clickRef.current === null) {
@@ -207,7 +207,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         case "warmup_step": {
           const s = e as unknown as WarmStep;
           const labels = STEP_LABEL[e.mode === "serverless" ? "serverless" : "machine"];
-          setGoldenOverride((s.step === "checkpoint" || s.step === "ready") && s.status === "done" ? "ready" : s.status === "failed" ? "failed" : "warming");
+          setRepoOverride(s.step === "ready" && s.status === "done" ? "ready" : s.status === "failed" ? "failed" : "warming");
           setWarmStepLabel(s.status === "running" ? `${labels[s.step] ?? s.step}…` : undefined);
           if (s.status !== "running") log("warmup", `${labels[s.step] ?? s.step}${s.status === "failed" ? " failed" : ""}`, s.ms, s.status === "failed");
           setWarmSteps((prev) => {
@@ -219,11 +219,6 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
           });
           break;
         }
-        case "branch_created":
-          setFork({ status: "live", name: String(e.sandbox), ms: e.ms });
-          log("branch", "Forked the golden checkpoint (branch + boot)", e.ms);
-          void refreshView();
-          break;
         case "sandbox_booted":
           setFork({ status: "live", name: String(e.sandbox), ms: e.ms });
           log("boot", "Your sandbox booted with the repo disk mounted read-only", e.ms);
@@ -318,7 +313,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
     setLiveForks(0);
     setTree(undefined);
     setTimeline([]);
-    setGoldenOverride(null);
+    setRepoOverride(null);
     setDrawer(null);
     setScratch({ status: "none" });
     setVms([]);
@@ -342,9 +337,8 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
       repoDiskName: repoDiskName ?? view.serverless?.diskName,
       vms,
       vmTotals,
-      golden: {
-        status: goldenOverride ?? repoStatus,
-        checkpoint: undefined,
+      repo: {
+        status: repoOverride ?? repoStatus,
         sha: m?.sha,
         sizeBytes: m?.sizeBytes,
         fileCount: m?.fileCount,
@@ -359,7 +353,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
       tree,
       timeline,
     }),
-    [mode, scratch, repoDiskName, view.serverless?.diskName, vms, vmTotals, goldenOverride, repoStatus, sv, view.checkpoint, m, warmStepLabel, fork, liveForks, changed, changedCount, tree, timeline],
+    [mode, scratch, repoDiskName, view.serverless?.diskName, vms, vmTotals, repoOverride, repoStatus, sv, m, warmStepLabel, fork, liveForks, changed, changedCount, tree, timeline],
   );
 
   const revealValues = {
@@ -382,7 +376,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         <span className="truncate font-mono text-dim">
           {owner}/<span className="text-fg">{repo}</span>
         </span>
-        {view.behind && <span className="hidden rounded bg-warn/15 px-2 py-0.5 text-xs text-warn sm:inline">new commits · refreshing</span>}
+        {view.behind && <span className="hidden rounded bg-warn/15 px-2 py-0.5 text-xs text-warn sm:inline">{view.refreshing ? "new commits · updating the disk" : "a few commits behind"}</span>}
         {phase.kind !== "idle" && (
           <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${sv ? "bg-run-soft text-run" : "bg-disk-soft text-disk"}`}>
             {sv ? <Cpu className="size-3" aria-hidden /> : <Server className="size-3" aria-hidden />}
@@ -446,7 +440,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
           />
         </aside>
 
-        {/* Center: terminal (a component in the layout: SPEC §3 rule 3) */}
+        {/* Center: terminal (a component in the layout) */}
         <section className={`${col("terminal")} min-h-0 flex-col bg-ink`} aria-label="Terminal">
           {live && promptMs !== null && step?.command && (
             <div className="flex shrink-0 items-center gap-3 border-b border-line bg-card/60 px-3 py-2">

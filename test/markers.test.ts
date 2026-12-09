@@ -29,7 +29,7 @@ test("passes through other escape sequences", () => {
   assert.equal(p.push(s).text, s);
 });
 
-test("old 3-field markers still parse (goldens warmed before the command field)", () => {
+test("old 3-field markers still parse (prompt hooks from before the command field was added)", () => {
   const p = new MarkerParser();
   const r = p.push(`\x1b]777;archilrun;0;1;${b("/r")}\x07`);
   assert.deepEqual(r.markers, [{ exitCode: 0, historyNumber: 1, cwd: "/r", command: "" }]);

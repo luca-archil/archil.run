@@ -1,7 +1,7 @@
 /**
  * Full-machine sessions: one long-running sandbox per visitor, with the repo's Archil disk (the same named disk
  * serverless uses) mounted read-only and an overlay for the visitor's changes → PTY shell as uid 1000 → stream through
- * the orchestrator. Every byte and every Archil operation passes through here (SPEC §3 rule 1).
+ * the orchestrator. Every byte and every Archil operation passes through here.
  */
 import type { Sandbox, SandboxProcess } from "disk";
 import { randomBytes } from "node:crypto";

@@ -6,7 +6,7 @@
  * Steps complete themselves from real session events: the prompt hook reports each finished command
  * (text kept in memory only), and disk sampling reports changed files.
  *
- * Tutorials-as-data (SPEC §3 rule 5): a Tour is plain JSON, cached on the repo record.
+ * Tutorials-as-data: a Tour is plain JSON, cached on the repo record.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
@@ -344,8 +344,8 @@ const building = new Map<string, Promise<Tour | undefined>>();
 /** Return the repo's tour, generating (once, deduped) if missing or stale. Never throws. */
 export function ensureTour(ref: RepoRef): Promise<Tour | undefined> {
   const repo = store.getRepo(ref.key);
-  // Both modes run on the repo's Archil disk now; the disk's manifest is the one that matters.
-  const m = repo?.serverless?.manifest ?? repo?.manifest;
+  // Both modes run on the repo's Archil disk; its manifest drives the tour.
+  const m = repo?.serverless?.manifest;
   if (!repo || !m) return Promise.resolve(undefined);
   if (repo.tour && repo.tour.version === TOUR_VERSION && repo.tour.generatedAt >= m.createdAt) return Promise.resolve(repo.tour);
   const inflight = building.get(ref.key);

@@ -13,7 +13,7 @@ function bool(name: string, def: boolean): boolean {
   return v === "1" || v.toLowerCase() === "true";
 }
 
-/** All limits are env-configurable (SPEC §7). */
+/** All limits are env-configurable. */
 export const config = {
   archilApiKey: process.env.ARCHIL_API_KEY ?? "",
   archilRegion: process.env.ARCHIL_REGION ?? "",

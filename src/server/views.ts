@@ -28,13 +28,9 @@ function publicRepo(r: RepoRecord | undefined, key: string) {
   return {
     key,
     status,
-    refreshing: !!r?.refreshing,
-    behind: !!(r?.head && r.sha && r.head.sha !== r.sha),
-    sha: r?.sha,
-    checkpoint: r?.checkpoint,
-    readyAt: r?.readyAt,
-    error: r?.status === "failed" ? r.error : undefined,
-    manifest: r?.manifest,
+    // A newer commit exists than the one on the disk; a refresh sets up a new disk in the background.
+    behind: !!(r?.head && r.serverless?.manifest?.sha && r.head.sha !== r.serverless.manifest.sha),
+    refreshing: isDiskWarming(key) && r?.serverless?.status === "ready",
     tour: r?.tour,
     tourServerless: r?.tour ? tourForMode(r.tour, "serverless") : undefined,
     description: r?.description ?? null,
@@ -166,11 +162,12 @@ export function adminView() {
     ownedLiveDisks: store.liveOwnedDisks().map((d) => ({ name: d.name, role: d.role, repo: d.repo, createdAt: d.createdAt })),
     repos: store.listRepos().map((r) => ({
       key: r.key,
-      status: r.status,
-      sizeBytes: r.manifest?.sizeBytes ?? 0,
-      estStorageUsdMonth: +(((r.manifest?.sizeBytes ?? 0) / 1024 ** 3) * 0.2).toFixed(3),
+      status: r.serverless?.status ?? "cold",
+      disk: r.serverless?.diskName,
+      sizeBytes: r.serverless?.manifest?.sizeBytes ?? 0,
+      estStorageUsdMonth: +(((r.serverless?.manifest?.sizeBytes ?? 0) / 1024 ** 3) * 0.2).toFixed(3),
       lastVisitAt: r.lastVisitAt,
-      retiredGoldens: r.retiredGoldens?.length ?? 0,
+      retiredDisks: r.serverless?.retiredDisks?.length ?? 0,
     })),
   };
 }

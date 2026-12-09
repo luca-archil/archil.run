@@ -1,5 +1,5 @@
 /**
- * Egress policy for golden and session sandboxes (SPEC §8): package registries and git hosts only.
+ * Egress policy for warm-up VMs, visitor VMs and full-machine sandboxes: package registries and git hosts only.
  * With default "deny", mining pools, spam relays, and exfiltration endpoints are all blocked.
  * Docs: compute/sandboxes/firewall (Developer plan and up).
  */

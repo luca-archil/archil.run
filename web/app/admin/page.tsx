@@ -13,7 +13,7 @@ interface Admin {
   today: { sessions: number; warmups: number; sandboxMinutes: number; estComputeUsd: number };
   live: { id: string; repo: string; sandbox?: string; ageSec: number; commands: number }[];
   ownedLiveSandboxes: { name: string; role: string; repo: string; createdAt: string }[];
-  repos: { key: string; status: string; sizeBytes: number; estStorageUsdMonth: number; lastVisitAt?: string; retiredGoldens: number }[];
+  repos: { key: string; status: string; sizeBytes: number; estStorageUsdMonth: number; lastVisitAt?: string; disk?: string; retiredDisks: number }[];
 }
 
 export default function AdminPage() {
@@ -74,8 +74,8 @@ async function AdminBody() {
 
       <h2 className="mt-10 text-sm uppercase tracking-wider text-zinc-500">Repos</h2>
       <Table
-        head={["Repo", "Status", "Size", "Storage $/mo", "Last visit", "Retired goldens"]}
-        rows={a.repos.map((x) => [x.key, x.status, fmtBytes(x.sizeBytes), `$${x.estStorageUsdMonth.toFixed(3)}`, x.lastVisitAt ? new Date(x.lastVisitAt).toLocaleString() : "–", x.retiredGoldens])}
+        head={["Repo", "Disk", "Status", "Size", "Storage $/mo", "Last visit", "Retired disks"]}
+        rows={a.repos.map((x) => [x.key, x.disk ?? "–", x.status, fmtBytes(x.sizeBytes), `$${x.estStorageUsdMonth.toFixed(3)}`, x.lastVisitAt ? new Date(x.lastVisitAt).toLocaleString() : "–", x.retiredDisks])}
       />
 
       <h2 className="mt-10 text-sm uppercase tracking-wider text-zinc-500">Sandboxes created by archil.run (live)</h2>

@@ -33,7 +33,7 @@ export interface TreeEntry {
   bytes: number;
   files: number;
 }
-export type TimelineKind = "warmup" | "branch" | "boot" | "prompt" | "command" | "write" | "step" | "delete" | "error" | "vm" | "disk";
+export type TimelineKind = "warmup" | "boot" | "prompt" | "command" | "write" | "step" | "delete" | "error" | "vm" | "disk";
 export interface TimelineItem {
   id: number;
   at: number; // ms since the user clicked
@@ -57,9 +57,9 @@ export interface DiskState {
   repoDiskName?: string;
   vms: VmRun[];
   vmTotals: { count: number; ms: number; usd: number };
-  golden: {
+  /** The repo's Archil disk (shared, read-only to visitors). */
+  repo: {
     status: "cold" | "warming" | "ready" | "failed";
-    checkpoint?: string;
     sha?: string;
     sizeBytes?: number;
     fileCount?: number;
@@ -188,7 +188,7 @@ function statusText(d: DiskState) {
 // ---------- serverless diagram ----------
 
 function ServerlessDiagram({ disk, canInspect, onLog }: { disk: DiskState; canInspect: boolean; onLog: () => void }) {
-  const g = disk.golden;
+  const g = disk.repo;
   const sc = disk.scratch;
   const running = disk.vms.find((v) => v.status === "running");
   const last = running ?? disk.vms.at(-1);
@@ -342,10 +342,10 @@ function VmStrip({ disk }: { disk: DiskState }) {
   );
 }
 
-// ---------- branch diagram ----------
+// ---------- full-machine diagram ----------
 
 function MachineDiagram({ disk, canInspect, onLog }: { disk: DiskState; canInspect: boolean; onLog: () => void }) {
-  const g = disk.golden;
+  const g = disk.repo;
   const f = disk.fork;
   const ghosts = Math.min(disk.liveForks, 3);
   const repoReady = g.status === "ready";
@@ -448,7 +448,7 @@ function MachineDiagram({ disk, canInspect, onLog }: { disk: DiskState; canInspe
 }
 
 function describe(d: DiskState) {
-  const parts = [`Shared repo disk: ${d.golden.status}.`];
+  const parts = [`Shared repo disk: ${d.repo.status}.`];
   if (d.fork.status === "live") parts.push(`Your sandbox is running with it mounted read-only, ${d.changedCount} files changed.`);
   else parts.push(`Your sandbox: ${d.fork.status === "forking" ? "booting" : d.fork.status}.`);
   parts.push(`${d.liveForks} other visitor sandboxes.`);
@@ -458,7 +458,7 @@ function describe(d: DiskState) {
 // ---------- shared vs yours ----------
 
 function SharedBar({ disk }: { disk: DiskState }) {
-  const total = disk.golden.fileCount ?? 0;
+  const total = disk.repo.fileCount ?? 0;
   if (!total || !live(disk)) return null;
   const mine = disk.changedCount;
   const pct = Math.min(100, (mine / total) * 100);
@@ -563,7 +563,6 @@ function FileMap({ tree, changedTop, active, onPick }: { tree: TreeEntry[]; chan
 
 const KIND_ICON: Record<TimelineKind, typeof Activity> = {
   warmup: Loader2,
-  branch: GitBranch,
   boot: HardDrive,
   prompt: TerminalIcon,
   command: TerminalIcon,
@@ -576,7 +575,6 @@ const KIND_ICON: Record<TimelineKind, typeof Activity> = {
 };
 const KIND_COLOR: Record<TimelineKind, string> = {
   warmup: "text-disk",
-  branch: "text-run",
   boot: "text-disk",
   prompt: "text-run",
   command: "text-dim",

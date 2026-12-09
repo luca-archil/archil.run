@@ -6,7 +6,7 @@
  * See scripts.ts for how edits, cwd and env persist between VMs.
  *
  * While a command runs, keystrokes go straight to its PTY (so REPLs, prompts and Ctrl-C work).
- * Command text stays in memory (step checks); it's never logged or put in an event (SPEC §6).
+ * Command text stays in memory (step checks); it's never logged or put in an event.
  */
 import type { SandboxProcess } from "disk";
 import { archil, assertOwnedDiskId, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil.js";

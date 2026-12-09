@@ -1,5 +1,5 @@
 /**
- * State store. SPEC §3 calls for Upstash Redis in production; this file-backed store implements the
+ * State store. Production should use a shared store (e.g. Upstash Redis); this file-backed store implements the
  * same small interface for local dev and the CLI. Single orchestrator process only.
  */
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
@@ -12,27 +12,19 @@ export type RepoStatus = "warming" | "ready" | "failed";
 
 export interface RepoRecord {
   key: string; // "owner/repo", lowercased
-  status: RepoStatus;
-  goldenSandboxId?: string;
-  goldenName?: string;
-  checkpoint?: string;
-  sha?: string;
-  manifest?: Manifest;
-  error?: string;
-  warmupStartedAt?: string;
-  readyAt?: string;
   lastVisitAt?: string;
   lastRefreshAt?: string;
-  refreshing?: boolean;
-  /** Older goldens replaced by a refresh; deleted once they have no live forks. */
-  retiredGoldens?: string[];
+  /** Cached HEAD of the default branch (refresh check). */
   head?: { sha: string; at: number };
   description?: string | null;
   /** Guided steps for this repo (regenerated when the manifest changes). */
   tour?: Tour;
-  /** Serverless mode: the repo lives on a named Archil disk; every visitor command is one exec VM. */
+  /** The repo's named Archil disk. Both modes run on it: serverless (a VM per command) and full machine (a sandbox). */
   serverless?: ServerlessRepo;
 }
+
+/** Fields from the retired golden/fork design, stripped from stored records at startup. */
+const LEGACY_REPO_FIELDS = ["status", "goldenSandboxId", "goldenName", "checkpoint", "sha", "manifest", "error", "warmupStartedAt", "readyAt", "refreshing", "retiredGoldens"];
 
 export interface ServerlessRepo {
   status: "warming" | "ready" | "failed";
@@ -52,13 +44,14 @@ export interface ServerlessRepo {
   retiredDisks?: string[];
 }
 
+/** "golden" and "refresh" only appear on records from the retired fork design (all deleted). */
 export type OwnedRole = "golden" | "session" | "refresh";
 export interface OwnedSandbox {
   id: string;
   name: string;
   role: OwnedRole;
   repo: string;
-  /** For forks: the golden they came from (a golden can't be deleted while forks exist). */
+  /** Legacy (fork design): the golden a fork came from. */
   parentId?: string;
   createdAt: string;
   deletedAt?: string;
@@ -145,10 +138,21 @@ class FileStore {
     this.flush();
   }
   patchRepo(key: string, patch: Partial<RepoRecord>): RepoRecord {
-    const r = { ...(this.state.repos[key] ?? { key, status: "warming" as const }), ...patch };
+    const r = { ...(this.state.repos[key] ?? { key }), ...patch };
     this.state.repos[key] = r;
     this.flush();
     return r;
+  }
+  /** Drop golden/fork-era fields from stored repo records. Returns how many records changed. */
+  stripLegacyRepoFields(): number {
+    let n = 0;
+    for (const r of Object.values(this.state.repos) as unknown as Record<string, unknown>[]) {
+      const had = LEGACY_REPO_FIELDS.filter((f) => f in r);
+      for (const f of had) delete r[f];
+      if (had.length) n++;
+    }
+    if (n) this.flush();
+    return n;
   }
   listRepos(): RepoRecord[] {
     return Object.values(this.state.repos);

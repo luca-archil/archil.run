@@ -1,6 +1,6 @@
 /**
  * archil.run orchestrator: a long-running Node service (not Vercel; it holds WebSockets).
- * Holds the Archil API key. The browser never talks to a sandbox directly (SPEC §3 rule 1).
+ * Holds the Archil API key. The browser never talks to a sandbox directly.
  *
  * Public:    GET  /healthz, /api/repos/:owner/:repo, /api/gallery, /api/stats, /api/compare
  *            GET  /api/sessions/:id/events?token=…   (SSE: the session event stream)
@@ -18,7 +18,7 @@ import { endAllSessions, getSession, liveSessions, reapOrphanedSessionForks, Ses
 import { checkInternalSecret, signSessionToken, verifySessionToken } from "./tokens.js";
 import { repoView, galleryView, statsView, adminView, compareView } from "./views.js";
 import { admitSession, AdmissionError } from "./limits.js";
-import { gcRetiredGoldens, maybeRefresh, retireLegacyGoldens } from "../core/refresh.js";
+import { maybeRefresh } from "../core/refresh.js";
 import { store } from "../core/store.js";
 import { ensureTour } from "../core/tour.js";
 import { gcDisks, reapOrphanedScratchDisks, ServerlessSession } from "../core/serverless/session.js";
@@ -218,10 +218,6 @@ const reaped = await reapOrphanedSessionForks();
 const reapedDisks = await reapOrphanedScratchDisks();
 if (reapedDisks) console.log(`reaped ${reapedDisks} orphaned scratch disk(s) from a previous run (ours, by stored ID)`);
 setInterval(() => void gcDisks().catch(() => {}), 10 * 60_000);
-// Legacy golden sandboxes (fork design, before 2026-12-09) are retired and deleted by ID from our records.
-const legacy = retireLegacyGoldens();
-if (legacy) console.log(`retiring ${legacy} legacy golden sandbox(es) from our records`);
-setInterval(() => void gcRetiredGoldens().catch(() => {}), 10 * 60_000);
-void gcRetiredGoldens().catch(() => {});
-if (reaped) console.log(`reaped ${reaped} orphaned session fork(s) from a previous run (ours, by stored ID)`);
+if (reaped) console.log(`reaped ${reaped} orphaned session sandbox(es) from a previous run (ours, by stored ID)`);
+store.stripLegacyRepoFields();
 server.listen(config.port, () => console.log(`orchestrator on :${config.port} (region ${config.archilRegion}, egress ${config.egress})`));

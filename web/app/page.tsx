@@ -54,7 +54,7 @@ async function Gallery() {
           </div>
           <div className="mt-3 flex gap-3 text-xs text-zinc-500">
             <span>{g.stack}</span>
-            {(g.serverless.manifest ?? g.manifest) && <span>{fmtNum((g.serverless.manifest ?? g.manifest)!.packageCount)} packages</span>}
+            {g.serverless.manifest && <span>{fmtNum(g.serverless.manifest.packageCount)} packages</span>}
             {g.recent && <span className="text-zinc-600">recent</span>}
             <span className="ml-auto font-mono text-zinc-600 group-hover:text-zinc-400">$ {g.test}</span>
           </div>

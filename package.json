@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "description": "",
   "scripts": {
-    "m0": "tsx scripts/m0-smoke.ts",
     "typecheck": "tsc",
     "session": "tsx src/cli/session.ts",
     "test": "node --import tsx --test test/*.test.ts",
@@ -15,7 +14,9 @@
     "probe:exec": "tsx scripts/exec-probe.ts",
     "probe:exec2": "tsx scripts/exec-probe2.ts",
     "disk:peek": "tsx scripts/disk-peek.ts",
-    "keys:e2e": "tsx scripts/serverless-keys-e2e.ts"
+    "keys:e2e": "tsx scripts/serverless-keys-e2e.ts",
+    "sweep": "tsx --env-file=.env scripts/sweep.ts",
+    "probe:sandbox": "tsx --env-file=.env scripts/sandbox-mount-probe.ts"
   },
   "keywords": [],
   "author": "",

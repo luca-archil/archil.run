@@ -6,7 +6,7 @@ export interface PromptMarker {
   exitCode: number;
   historyNumber: number;
   cwd: string;
-  /** The command line that just finished. In memory only (step checks); never logged (SPEC §6). */
+  /** The command line that just finished. In memory only (step checks); never logged. */
   command: string;
   /** Serverless mode only: `git status --porcelain` output captured in the VM after the command. */
   status?: string;

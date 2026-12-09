@@ -1,7 +1,6 @@
 /**
- * Session event stream (SPEC §3 rule 2, §4). One channel per session; the MVP UI (stats panel, timer)
- * and later Learn mode subscribe to it. Events are also appended to .data/events/<session>.jsonl.
- * Command TEXT is never put in an event (SPEC §6); Learn mode will read it live, in memory only.
+ * Session event stream. One channel per session; the web UI (terminal, tour, disk panel) subscribes to it.
+ * Events are also appended to .data/events/<session>.jsonl. Command TEXT is never put in an event.
  */
 import { EventEmitter } from "node:events";
 import { appendFileSync, mkdirSync } from "node:fs";
@@ -13,7 +12,6 @@ export type SessionEventType =
   | "session_started"
   | "queued"
   | "warmup_step"
-  | "branch_created"
   | "sandbox_booted"
   | "sandbox_started"
   | "prompt_ready"
@@ -21,12 +19,6 @@ export type SessionEventType =
   | "session_ended"
   // commands
   | "command_finished"
-  // archil operations run by the user or a tutorial (Learn mode)
-  | "checkout"
-  | "checkin"
-  | "sync"
-  | "invalidate_cache"
-  | "checkpoint_created"
   // guided tour (step ids/titles only, never command text)
   | "tour_ready"
   | "step_completed"
