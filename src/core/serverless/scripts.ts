@@ -25,7 +25,11 @@ export const REPO_SUBDIR = "repo";
 export const META_SUBDIR = ".archilrun";
 export const SERVERLESS_TIMEOUT_SEC = 280; // exec hard limit is 300 s; leave time to save state
 
-const PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+/** Toolchains and SDKs a Claude-written setup installed (setup-agent.ts): on the repo disk, read-only for visitors. */
+export const TOOLS_DIR = "/mnt/archil/repo/.archilrun/tools";
+/** System packages the warm-up unpacked for this repo (sysLibsScript): on the repo disk. */
+const SYSROOT = "/mnt/archil/repo/.archilrun/sysroot";
+const PATH = `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${SYSROOT}/usr/bin`;
 
 export const b64 = (s: string) => Buffer.from(s, "utf8").toString("base64");
 /** Single-quote for bash. */
@@ -58,9 +62,12 @@ mount -t overlay overlay -o lowerdir=${VM_REPO}/${REPO_SUBDIR},upperdir="$U",wor
 export const changesFromUpper =
   `cd /tmp/ar/u && find . -mindepth 1 -path ./.git -prune -o \\( -type f -o -type l -o -type c \\) -printf '%y\\t%P\\n' 2>/dev/null | head -2000 > /tmp/h/.ar-chg; ` +
   `cd ${WORKDIR} && cut -f2- /tmp/h/.ar-chg | git check-ignore --stdin > /tmp/h/.ar-ign 2>/dev/null; ` +
-  `awk -F'\\t' 'FILENAME==ARGV[1]{ign[$0]=1;next} !($2 in ign)' /tmp/h/.ar-ign /tmp/h/.ar-chg | head -100 | ` +
-  `while IFS=$(printf '\\t') read -r t p; do if [ "$t" = c ]; then echo " D $p"; elif [ -e ${VM_REPO}/${REPO_SUBDIR}/"$p" ] || [ -L ${VM_REPO}/${REPO_SUBDIR}/"$p" ]; then echo " M $p"; else echo "?? $p"; fi; done; ` +
-  `rm -f /tmp/h/.ar-chg /tmp/h/.ar-ign`;
+  `git ls-files > /tmp/h/.ar-trk 2>/dev/null; ` +
+  `awk -F'\\t' 'FILENAME==ARGV[1]{ign[$0]=1;next} !($2 in ign)' /tmp/h/.ar-ign /tmp/h/.ar-chg | ` +
+  `while IFS=$(printf '\\t') read -r t p; do if [ "$t" = c ]; then echo " D $p"; elif [ -e ${VM_REPO}/${REPO_SUBDIR}/"$p" ] || [ -L ${VM_REPO}/${REPO_SUBDIR}/"$p" ]; then echo " M $p"; else echo "?? $p"; fi; done | ` +
+  // Files git tracks come first, so a big build's output can't push an edited source file out of the list.
+  `awk 'FILENAME==ARGV[1]{t[$0]=1;next} {print (substr($0,4) in t ? 0 : 1) "\t" $0}' /tmp/h/.ar-trk - | LC_ALL=C sort -s -k1,1n | cut -f2- | head -100; ` +
+  `rm -f /tmp/h/.ar-chg /tmp/h/.ar-ign /tmp/h/.ar-trk`;
 
 /**
  * One visitor command. Emits an OSC 777 prompt marker (see markers.ts) with a 5th field:
@@ -141,6 +148,67 @@ ${asVisitor(`mkdir -p ${VM_REPO}/${REPO_SUBDIR} ${VM_REPO}/${META_SUBDIR}`)} || 
 mkdir -p ${WORKDIR} && mount --bind ${VM_REPO}/${REPO_SUBDIR} ${WORKDIR} || exit 12
 `;
 
+/**
+ * Headers a repo's C/C++ code includes → the Ubuntu 22.04 package that provides them. Visitors can't apt-get (no
+ * root, and each command is a fresh VM), so the warm-up fetches what's missing onto the repo disk instead.
+ */
+export const HEADER_PACKAGES: [string, string][] = [
+  ["ncurses.h", "libncurses-dev"],
+  ["curses.h", "libncurses-dev"],
+  ["ncursesw/", "libncurses-dev"],
+  ["panel.h", "libncurses-dev"],
+  ["menu.h", "libncurses-dev"],
+  ["form.h", "libncurses-dev"],
+  ["SDL2/", "libsdl2-dev"],
+  ["curl/", "libcurl4-openssl-dev"],
+  ["openssl/", "libssl-dev"],
+  ["zlib.h", "zlib1g-dev"],
+  ["bzlib.h", "libbz2-dev"],
+  ["lzma.h", "liblzma-dev"],
+  ["readline/", "libreadline-dev"],
+  ["sqlite3.h", "libsqlite3-dev"],
+  ["png.h", "libpng-dev"],
+  ["jpeglib.h", "libjpeg-dev"],
+  ["yaml.h", "libyaml-dev"],
+  ["ffi.h", "libffi-dev"],
+  ["gmp.h", "libgmp-dev"],
+  ["expat.h", "libexpat1-dev"],
+  ["pcre.h", "libpcre3-dev"],
+  ["uv.h", "libuv1-dev"],
+  ["event2/", "libevent-dev"],
+  ["libxml/", "libxml2-dev"],
+  ["fmt/", "libfmt-dev"],
+  ["nlohmann/", "nlohmann-json3-dev"],
+  ["gtest/", "libgtest-dev"],
+  ["X11/", "libx11-dev"],
+];
+
+/**
+ * Root, in the warm-up VM: find headers the code includes that the image lacks, add `extra` packages (from a
+ * Claude-written setup), download them (and any dependencies the image lacks) and unpack them into the sysroot on the
+ * repo disk. Prints `@@SYSLIBS <packages>`. Best effort: a failure here never fails the warm-up.
+ */
+const sysLibsScript = (extra: string[] = []) => {
+  const cases = HEADER_PACKAGES.map(([h, p]) => (h.endsWith("/") ? `${h}*` : h).replace(/[^A-Za-z0-9_*./+-]/g, "")).map((h, i) => `${h}) echo ${HEADER_PACKAGES[i][1]};;`).join(" ");
+  return `(
+  S=${SYSROOT}
+  hdrs=$(cd ${WORKDIR} && git -c safe.directory='*' ls-files -z -- '*.c' '*.cc' '*.cpp' '*.cxx' '*.h' '*.hh' '*.hpp' '*.hxx' 2>/dev/null | head -z -n 3000 | xargs -0 -r grep -hoE '^[[:space:]]*#[[:space:]]*include[[:space:]]*<[^>]+>' 2>/dev/null | sed -E 's/.*<([^>]+)>/\\1/' | sort -u)
+  pkgs=$( { for h in $hdrs; do [ -e /usr/include/$h ] || [ -e /usr/include/x86_64-linux-gnu/$h ] && continue; case "$h" in ${cases} esac; done; for p in ${extra.join(" ")}; do echo "$p"; done; } | sort -u | tr '\\n' ' ')
+  [ -n "$pkgs" ] || exit 0
+  apt-get update -qq >/dev/null 2>&1 || { echo "@@SYSLIBS_ERR apt-get update failed"; exit 0; }
+  need=$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts --no-breaks --no-replaces --no-enhances $pkgs 2>/dev/null | grep -E '^[a-z0-9]' | sort -u | while read -r p; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
+  mkdir -p /tmp/debs "$S" && cd /tmp/debs && apt-get download $need >/dev/null 2>&1 || { echo "@@SYSLIBS_ERR download failed"; exit 0; }
+  for d in /tmp/debs/*.deb; do dpkg -x "$d" "$S"; done
+  # Absolute symlinks (e.g. libfoo.so -> /lib/x86_64-linux-gnu/libfoo.so.1) must point inside the sysroot.
+  find "$S" -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) [ -e "$S$t" ] && ln -sfn "$S$t" "$l";; esac; done
+  # dpkg -x skips maintainer scripts, so update-alternatives links (automake -> automake-1.16) are missing.
+  for f in "$S"/usr/bin/*-[0-9]*; do [ -f "$f" ] || continue; b=$(echo "$f" | sed -E 's/-[0-9][0-9.]*$//'); [ "$b" != "$f" ] && [ ! -e "$b" ] && ! command -v "$(basename "$b")" >/dev/null 2>&1 && ln -s "$(basename "$f")" "$b"; done
+  # pkg-config files name prefix=/usr; point them at the sysroot.
+  find "$S" -name '*.pc' -exec sed -i "s#^prefix=/usr#prefix=$S/usr#" {} + 2>/dev/null
+  echo "@@SYSLIBS $pkgs"
+) || true`;
+};
+
 /** Clone onto the repo disk. Prints `@@FILE <name>` for each top-level entry and `@@CLONE_MS <n>`. */
 export function cloneScript(opts: { owner: string; repo: string; branch: string }): string {
   return `set -u
@@ -156,14 +224,15 @@ ${asVisitor(
  * Install deps onto the repo disk (as uid 1000, no credentials). Writes .archilrun/install.log.
  * Prints `@@INSTALL <exit> <ms>`, `@@STATS {json}` and `@@TREE type\tbytes\tfiles\tname` lines.
  */
-export function installScript(opts: { setup: string | null; install: string | null; env: Record<string, string>; packageCountCmd: string; timeoutSec: number }): string {
+export function installScript(opts: { setup: string | null; install: string | null; env: Record<string, string>; packageCountCmd: string; timeoutSec: number; aptPackages?: string[] }): string {
   const M = `${VM_REPO}/${META_SUBDIR}`;
   const env = exportsFor(opts.env);
   const install = opts.install
-    ? `${env} cd ${WORKDIR} && t0=$(date +%s%3N); timeout ${opts.timeoutSec} sh -c ${q(opts.install)} > ${M}/install.log 2>&1; ec=$?; echo "@@INSTALL $ec $(( $(date +%s%3N) - t0 ))"`
+    ? `${env} cd ${WORKDIR} && t0=$(date +%s%3N); mkdir -p ${TOOLS_DIR} && timeout ${opts.timeoutSec} bash -c ${q(opts.install)} > ${M}/install.log 2>&1; ec=$?; echo "@@INSTALL $ec $(( $(date +%s%3N) - t0 ))"; [ $ec -eq 0 ] || tail -c 4000 ${M}/install.log | sed 's/^/@@LOG /'`
     : `echo "(no dependency manifest found)" > ${M}/install.log; echo "@@INSTALL 0 0"`;
   return `set -u
 ${bindRepo}
+${sysLibsScript(opts.aptPackages)}
 ${opts.setup ?? "true"}
 ${asVisitor(install)}
 ${asVisitor(
@@ -180,7 +249,14 @@ ${asVisitor(
 /** Paths that must differ inside exec VMs: VMs are throwaway, so caches go to /tmp. */
 // uv-managed Pythons (downloaded when a repo pins e.g. .python-version 3.15) must live on the repo disk: the venv
 // symlinks to them, and /tmp vanishes with the warm-up VM (measured: rich's venv pointed at a deleted /tmp Python).
+const SYSLIB = `${SYSROOT}/usr/lib/x86_64-linux-gnu:${SYSROOT}/lib/x86_64-linux-gnu`;
 export const VM_ENV_OVERRIDES: Record<string, string> = {
+  // C/C++ libraries the warm-up fetched for this repo (sysLibsScript), found by gcc, the linker, pkg-config and at run time.
+  CPATH: `${SYSROOT}/usr/include:${SYSROOT}/usr/include/x86_64-linux-gnu`,
+  LIBRARY_PATH: SYSLIB,
+  LD_LIBRARY_PATH: SYSLIB,
+  PKG_CONFIG_PATH: `${SYSROOT}/usr/lib/x86_64-linux-gnu/pkgconfig:${SYSROOT}/usr/share/pkgconfig`,
+  TERMINFO_DIRS: `${SYSROOT}/usr/share/terminfo:${SYSROOT}/lib/terminfo:/etc/terminfo:/lib/terminfo:/usr/share/terminfo`,
   npm_config_cache: "/tmp/h/.npm",
   UV_CACHE_DIR: "/tmp/h/.uv-cache",
   UV_PYTHON_INSTALL_DIR: `${VM_REPO}/${META_SUBDIR}/python`,
@@ -188,7 +264,8 @@ export const VM_ENV_OVERRIDES: Record<string, string> = {
 
 /** `export K="V";` for the manifest env (values may reference $PATH). */
 export function exportsFor(env: Record<string, string>): string {
-  return Object.entries({ ...env, ...VM_ENV_OVERRIDES })
+  // ARCHIL_TOOLS first: setup env values refer to it.
+  return Object.entries({ ARCHIL_TOOLS: TOOLS_DIR, ARCHIL_SYSROOT: SYSROOT, ...env, ...VM_ENV_OVERRIDES })
     .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
     .map(([k, v]) => `export ${k}="${v.replace(/["\\`]/g, "\\$&")}";`)
     .join(" ");

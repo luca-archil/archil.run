@@ -251,7 +251,12 @@ export async function runCommand(id: string, user: string, command: string, size
           .map((l) => ({ status: l.slice(0, 2), path: l.slice(3).replace(/^"(.*)"$/, "$1") }))
       : st.changed;
     const done = new Set(st.completed);
-    const steps = [...stepsDone(tour, done, { command, exitCode: exitCode ?? -1 }), ...stepsDone(tour, done, { changed: changed.length })];
+    // "Change a file" completes on a command that changed files and isn't itself a tour step (a build step's output
+    // shouldn't tick it off before the visitor has edited anything).
+    const byCommand = stepsDone(tour, done, { command, exitCode: exitCode ?? -1 });
+    const before = new Map(st.changed.map((c) => [c.path, c.status]));
+    const newlyChanged = changed.filter((c) => before.get(c.path) !== c.status).length;
+    const steps = [...byCommand, ...(byCommand.length ? [] : stepsDone(tour, done, { changed: newlyChanged }))];
     st = {
       ...st,
       n: Math.max(st.n, n),

@@ -6,9 +6,18 @@ Paste a public GitHub repo and get a live terminal with the code cloned and the 
 ## How it works
 
 **Every repo lives on its own named Archil disk** (`ar-repo-…`, visible on the Archil console's Disks page). The first
-visit sets it up once: clone, detect the stack (npm / pnpm / yarn / uv / Poetry / requirements / setup.py), and install
-the dependencies, all onto the disk. Python repos also get their interpreter and `uv` stored on the disk. Everyone after
-that starts from the same disk, read-only. Nothing is cloned or installed per visitor.
+visit sets it up once, all onto the disk:
+- **Node and Python** (npm / pnpm / yarn / uv / requirements / setup.py): built-in recipes install the dependencies;
+  Python repos also get their interpreter and `uv` on the disk.
+- **Everything else** (C/C++, Rust, Go, Ruby, Java, ...) and any recipe that fails: Claude reads how the project builds
+  itself (CI workflows, README, build files) and writes a setup script that installs the toolchain, dependencies and
+  system libraries onto the disk and builds the project. The warm-up runs it; if it fails, Claude gets the log and
+  fixes it (up to 5 attempts). Repos that can't work here (Windows-only, needs Docker or a GPU) are refused with a
+  reason. `src/core/serverless/setup-agent.ts`.
+- C/C++ headers the code includes (`ncurses.h`, `openssl/…`) are fetched as Ubuntu packages into a sysroot on the disk.
+
+Everyone after that starts from the same disk, read-only, with the project already built. Nothing is cloned or
+installed per visitor.
 
 **Every command boots a fresh microVM** (`archil.exec`) with the repo disk mounted read-only, runs, and is deleted.
 Nothing runs between commands.
@@ -78,6 +87,7 @@ components/           Workspace (repo page), Terminal (xterm + line editor), wor
 lib/                  types shared with the browser, server data access, API helpers
 src/core/             archil.ts (client + ownership guard), kv.ts + store.ts (state), manifest.ts (stack detection,
                       install plans), tour.ts (Claude tours), refresh.ts, limits.ts, views.ts, markers.ts, network.ts
-src/core/serverless/  warmup.ts (repo disk setup), session.ts (sessions, commands, sweep), scripts.ts (in-VM shell)
+src/core/serverless/  warmup.ts (repo disk setup), setup-agent.ts (Claude-written setup), session.ts (sessions, commands,
+                      sweep), scripts.ts (in-VM shell)
 data/                 gallery.json (curated repos shown first on the home page)
 ```

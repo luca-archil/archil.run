@@ -9,7 +9,7 @@ const base = process.env.APP_URL ?? "http://localhost:3000";
 const repo = process.argv.slice(2).find((a) => !a.startsWith("--")) ?? "expressjs/cors";
 const [owner, name] = repo.split("/");
 
-interface Step { id: string; title: string; command?: string; check: { kind: string } }
+interface Step { id: string; title: string; command?: string; check: { kind: string }; interactive?: boolean }
 type Ev = { type: string; [k: string]: any };
 
 const strip = (s: string) => s.replace(/\x1b\][^\x07]*\x07/g, "").replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").replace(/\r/g, "");
@@ -79,8 +79,16 @@ const run = (command: string, onLine?: (l: any) => void) => stream(`/api/session
 
 for (const step of steps) {
   if (done.has(step.id) || !step.command) continue;
-  console.log(`  → [${step.id}] ${step.command}`);
-  const r = await run(step.command);
+  console.log(`  → [${step.id}] ${step.command}${step.interactive ? "  (interactive: Ctrl-C after 4 s of output)" : ""}`);
+  // An interactive program (game, TUI): let it draw for a few seconds, then quit it like a visitor would.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let drawn = 0;
+  const r = await run(step.command, step.interactive ? (l) => {
+    if (l.t === "out") drawn += l.d.length;
+    if (l.t === "out" && !timer) timer = setTimeout(() => void post(`/api/session/${id}/input`, { d: "\x03" }).then(() => setTimeout(() => void post(`/api/session/${id}/input`, { d: "q\x11\x11\x11" }), 1500)), 4000);
+  } : undefined);
+  clearTimeout(timer);
+  if (step.interactive) console.log(`    interactive program drew ${drawn} bytes before quitting`);
   for (const e of r.evs) {
     logEv(e);
     if (e.type === "step_completed") {

@@ -30,7 +30,7 @@ GitHub → Settings → Developer settings → OAuth Apps → New:
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | From the OAuth app |
 | `ADMIN_GITHUB_LOGINS` | Your GitHub login(s), comma-separated |
 | `CRON_SECRET` | `openssl rand -hex 32` (Vercel sends it to the cron route) |
-| `ANTHROPIC_API_KEY` | Optional: Claude-written tours |
+| `ANTHROPIC_API_KEY` | Claude sets up every repo that isn't plain Node or Python, and writes the tours. Without it, those repos are only cloned |
 | `GITHUB_TOKEN` | Optional: higher GitHub API limits |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Optional bot check |
 

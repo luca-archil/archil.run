@@ -40,7 +40,7 @@ const STEP_LABEL: Record<string, string> = {
   disk: "Create this repo's Archil disk",
   clone: "Clone onto the disk (one VM)",
   detect: "Detect stack",
-  install: "Install dependencies onto the disk (one VM)",
+  install: "Install and build onto the disk",
   ready: "Disk ready for every visitor",
 };
 

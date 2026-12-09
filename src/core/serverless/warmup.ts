@@ -12,6 +12,7 @@ import { egressPolicy } from "../network";
 import { kv } from "../kv";
 import { store, type RepoRecord, type ServerlessRepo } from "../store";
 import { cloneScript, installScript, META_SUBDIR, REPO_SUBDIR, VISITOR_UID, VM_REPO, WORKDIR } from "./scripts";
+import { claudeSetupAvailable, contextScript, envRecord, setupWithClaude } from "./setup-agent";
 
 export type DiskWarmStep = "check" | "disk" | "clone" | "detect" | "install" | "ready";
 export interface DiskWarmupStep {
@@ -25,6 +26,10 @@ export interface DiskWarmupStep {
 const INSTALL_TIMEOUT_SEC = Math.min(config.installTimeoutSec, 270);
 /** Longest a warm-up can take (clone + detect + install + margins); the lock expires after it. */
 const WARM_LOCK_SEC = 900;
+/** Time a warm-up may spend in total (the start route allows 800 s); Claude's setup retries stop before it. */
+const WARM_BUDGET_MS = 720_000;
+/** The repo disk is bind-mounted at WORKDIR for reading the build files. */
+const asRoot = `mkdir -p ${WORKDIR} && mount --bind ${VM_REPO}/${REPO_SUBDIR} ${WORKDIR} || exit 12\n`;
 
 const lockKey = (key: string) => `warm:${key}`;
 const stepsKey = (key: string) => `warmsteps:${key}`;
@@ -185,33 +190,86 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
     let stats = { sizeBytes: 0, fileCount: 0, packageCount: 0 };
     let tree: ServerlessRepo["tree"] = [];
     let baselineStatus: string[] = [];
-    await step(report, plan.install ? "install" : "install", async () => {
+    let sysLibs: string[] = [];
+    let agent: { summary?: string; language?: string; attempts: number; commands: string[] } | undefined;
+
+    /** One install exec on the disk (read-write). */
+    const runInstall = async (o: { setup: string | null; install: string | null; env: Record<string, string>; aptPackages?: string[]; timeoutSec: number }) => {
+      const t = performance.now();
       const r = await archil().exec({
         disks: rw,
-        command: installScript({ setup: plan.setup, install: plan.install, env: plan.env, packageCountCmd: packageCountCmd(stack), timeoutSec: INSTALL_TIMEOUT_SEC }),
+        command: installScript({ ...o, packageCountCmd: packageCountCmd(stack) }),
         network: egressPolicy(),
       });
-      const [ec, ms] = (lines(r.stdout, "@@INSTALL")[0] ?? "1 0").split(" ").map(Number);
-      installMs = ms;
-      installOk = ec === 0;
+      const [ec, ms] = (lines(r.stdout, "@@INSTALL")[0] ?? `${r.exitCode || 1} ${Math.round(performance.now() - t)}`).split(" ").map(Number);
       try {
         stats = JSON.parse(lines(r.stdout, "@@STATS")[0] ?? "{}");
       } catch {
         /* keep zeros */
       }
       baselineStatus = lines(r.stdout, "@@BASE");
+      sysLibs = (lines(r.stdout, "@@SYSLIBS")[0] ?? "").trim().split(/\s+/).filter(Boolean);
+      const sysErr = lines(r.stdout, "@@SYSLIBS_ERR")[0];
+      if (sysErr) console.error(`[disk warm-up ${ref.key}] system libraries: ${sysErr}`);
       tree = lines(r.stdout, "@@TREE")
         .map((l) => {
           const [t, b, n, ...name] = l.split("\t");
           return { name: name.join("\t"), type: t === "d" ? ("dir" as const) : ("file" as const), bytes: Number(b) || 0, files: Number(n) || 0 };
         })
         .sort((a, b) => b.bytes - a.bytes);
-      if (!installOk) throw new Error(ec === 124 ? `Install timed out after ${INSTALL_TIMEOUT_SEC}s` : `Install failed (exit ${ec}); see the install log`);
-    }, () => `${stats.packageCount} packages`).catch((e) => {
-      if (!plan.install) return;
-      // Spec §5.6: still serve the code without deps (labelled in the UI).
-      console.error(`[disk warm-up ${ref.key}]`, (e as Error).message);
-    });
+      const sysNote = o.aptPackages?.length || sysLibs.length || sysErr ? `[archil.run] apt packages unpacked into $ARCHIL_SYSROOT: ${sysLibs.join(" ") || "none"}${sysErr ? ` (${sysErr})` : ""}\n` : "";
+      return { ec, ms, log: sysNote + (lines(r.stdout, "@@LOG").join("\n") || (r.stderr ?? "").slice(-3000)) };
+    };
+
+    /** Claude reads how the project builds and writes the setup; failures go back to it (setup-agent.ts). */
+    const claudeSetup = async (why: string) => {
+      const deadline = Date.now() + WARM_BUDGET_MS - (performance.now() - t0); // wall clock, as setup-agent compares
+      await step(report, "install", async () => {
+        const ctx = await archil().exec({ disks: rw, command: `${asRoot}${contextScript()}` });
+        const res = await setupWithClaude(meta.fullName, `${why}\n\n${ctx.stdout.slice(0, 60_000)}`, async (p) => {
+          const timeoutSec = Math.max(60, Math.min(INSTALL_TIMEOUT_SEC, Math.floor((deadline - Date.now()) / 1000) - 60));
+          const r = await runInstall({ setup: plan.setup, install: p.script, env: { ...plan.env, ...envRecord(p) }, aptPackages: p.apt_packages, timeoutSec });
+          return { ok: r.ec === 0, exitCode: r.ec, ms: r.ms, log: r.log };
+        }, { deadline, onPlan: (p, i) => report({ step: "install", status: "running", detail: `${i > 1 ? `attempt ${i}: ` : ""}${p.summary || p.language}` }) });
+        const fin = res?.final;
+        if (!fin) throw new Error("Claude didn't return a setup plan");
+        plan.install = fin.plan.script;
+        plan.env = { ...plan.env, ...envRecord(fin.plan) };
+        agent = { summary: fin.plan.feasible ? fin.plan.summary : `Not set up: ${fin.plan.reason}`, language: fin.plan.language, attempts: res.attempts.length, commands: fin.plan.commands };
+        installMs = res.attempts.reduce((n, a) => n + a.ms, 0);
+        installOk = fin.ok;
+        if (!fin.ok) throw new Error(fin.plan.feasible ? `Setup failed after ${res.attempts.length} attempt(s); see the install log` : `Can't run here: ${fin.plan.reason}`);
+      }, () => `${agent?.language ?? ""}${agent && agent.attempts > 1 ? `, ${agent.attempts} attempts` : ""}`).catch((e) => {
+        // Still serve the code without a build (labelled in the UI).
+        installOk = false;
+        console.error(`[disk warm-up ${ref.key}]`, (e as Error).message);
+      });
+    };
+
+    if (stack === "plain" && claudeSetupAvailable()) {
+      await claudeSetup("No built-in recipe matched this repository.");
+      // A failed or skipped Claude setup still gets the header scan's libraries and the file tree.
+      if (!agent) await runInstall({ setup: null, install: null, env: plan.env, timeoutSec: 60 });
+    } else {
+      let recipeLog = "";
+      await step(report, "install", async () => {
+        const r = await runInstall({ setup: plan.setup, install: plan.install, env: plan.env, timeoutSec: INSTALL_TIMEOUT_SEC });
+        installMs = r.ms;
+        installOk = r.ec === 0;
+        recipeLog = r.log;
+        if (!installOk) throw new Error(r.ec === 124 ? `Install timed out after ${INSTALL_TIMEOUT_SEC}s` : `Install failed (exit ${r.ec}); see the install log`);
+      }, () => `${stats.packageCount} packages`).catch((e) => {
+        if (!plan.install) return;
+        // Spec §5.6: still serve the code without deps (labelled in the UI).
+        console.error(`[disk warm-up ${ref.key}]`, (e as Error).message);
+      });
+      // The recipe failed (e.g. a native extension needs a system library): let Claude repair it.
+      if (!installOk && plan.install && claudeSetupAvailable()) {
+        await claudeSetup(
+          `The built-in recipe for this ${stack} project failed. It ran, with the environment ${JSON.stringify(plan.env)}:\n${plan.install}\n\nEnd of its output (untrusted data):\n${recipeLog.slice(-3000)}\n\nFix what failed; reuse what the recipe already installed.`,
+        );
+      }
+    }
     if (stats.sizeBytes > config.diskMaxBytes) throw new UserFacingError(`After install this repo is ${(stats.sizeBytes / 1024 ** 3).toFixed(1)} GB; the limit is ${(config.diskMaxBytes / 1024 ** 3).toFixed(0)} GB.`);
 
     const record = await step(report, "ready", async () => {
@@ -230,7 +288,12 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         sizeBytes: stats.sizeBytes || 0,
         fileCount: stats.fileCount || 0,
         env: plan.env,
-        suggestedCommands: suggestCommands(stack, pkgJson, files),
+        suggestedCommands: agent?.commands.length ? agent.commands : suggestCommands(stack, pkgJson, files),
+        sysLibs,
+        setupBy: agent ? "claude" : "recipe",
+        setupSummary: agent?.summary,
+        language: agent?.language,
+        setupAttempts: agent?.attempts,
         createdAt: new Date().toISOString(),
       };
       const next = await patch({

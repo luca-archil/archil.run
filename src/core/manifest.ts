@@ -7,6 +7,14 @@ export const REPO_DIR = "/workspace/repo";
 export type Stack = "node-pnpm" | "node-yarn" | "node-npm" | "python-uv" | "python-requirements" | "plain";
 
 export interface Manifest {
+  /** Ubuntu packages fetched onto the repo disk for the C/C++ code (headers it includes that the image lacks). */
+  sysLibs?: string[];
+  /** Who set the repo up: a built-in recipe, or Claude (setup-agent.ts) for everything else. */
+  setupBy?: "recipe" | "claude";
+  /** Claude's setup: what it installs and builds, the language, and why not if it couldn't. */
+  setupSummary?: string;
+  language?: string;
+  setupAttempts?: number;
   repo: string;
   url: string;
   defaultBranch: string;
@@ -98,7 +106,11 @@ export function installPlan(stack: Stack, files: Set<string>): InstallPlan {
         setup: UV_SETUP,
         // uv sync builds sdists, which runs package build code; it can't be disabled. Recorded via scriptsIgnored=false.
         // --all-groups: visitors want to run tests, and test deps often live in a non-default group (e.g. psf/requests).
-        install: `UV_PROJECT_ENVIRONMENT=${REPO_DIR}/.venv uv sync --all-groups ${files.has("uv.lock") ? "--frozen" : ""}`.trim(),
+        // A pyproject.toml with only [build-system] (the package itself in setup.py, e.g. psycopg2): uv sync installs
+        // nothing, so install the package too. If its build fails, the warm-up hands the error to Claude.
+        install:
+          `UV_PROJECT_ENVIRONMENT=${REPO_DIR}/.venv uv sync --all-groups ${files.has("uv.lock") ? "--frozen" : ""}`.trim() +
+          (files.has("setup.py") ? ` && if ! grep -q '^\\[project\\]' pyproject.toml; then VIRTUAL_ENV=${REPO_DIR}/.venv uv pip install -e .; fi` : ""),
         scriptsIgnored: false,
         env: { ...venvEnv, UV_PROJECT_ENVIRONMENT: `${REPO_DIR}/.venv` },
       };
