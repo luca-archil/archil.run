@@ -1,0 +1,38 @@
+{
+  "name": "archil-run",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "m0": "tsx scripts/m0-smoke.ts",
+    "typecheck": "tsc",
+    "session": "tsx src/cli/session.ts",
+    "test": "node --import tsx --test test/*.test.ts",
+    "orchestrator": "tsx src/server/index.ts",
+    "dev:orchestrator": "tsx watch src/server/index.ts",
+    "e2e": "tsx scripts/ws-e2e.ts",
+    "gallery:check": "tsx scripts/gallery-check.ts",
+    "tour:e2e": "tsx scripts/tour-e2e.ts",
+    "probe:exec": "tsx scripts/exec-probe.ts",
+    "probe:exec2": "tsx scripts/exec-probe2.ts",
+    "disk:peek": "tsx scripts/disk-peek.ts",
+    "keys:e2e": "tsx scripts/serverless-keys-e2e.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "private": true,
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
+    "disk": "^1.19.0",
+    "dotenv": "^18.0.10",
+    "ws": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "type": "module"
+}

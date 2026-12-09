@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/* archil.run design tokens (ui-ux-pro-max: dark developer tool, slate + run-green, JetBrains Mono for code). */
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-jetbrains-mono);
+}
+@theme {
+  --color-ink: #0b1120; /* terminal well */
+  --color-bg: #0f172a;
+  --color-card: #1b2336;
+  --color-muted: #272f42;
+  --color-line: #334155;
+  --color-line-strong: #475569;
+  --color-fg: #f8fafc;
+  --color-dim: #94a3b8;
+  --color-faint: #64748b;
+  --color-run: #22c55e;
+  --color-run-soft: #22c55e1f;
+  --color-disk: #38bdf8; /* Archil disk / golden */
+  --color-disk-soft: #38bdf81f;
+  --color-warn: #f59e0b;
+  --color-bad: #ef4444;
+
+  --animate-flash: flash 1.6s ease-out;
+  --animate-draw: draw 0.6s ease-out forwards;
+  --animate-flow: flow 0.8s linear infinite;
+  @keyframes flow {
+    to { stroke-dashoffset: -22; }
+  }
+  @keyframes flash {
+    0% { background-color: #22c55e40; }
+    100% { background-color: transparent; }
+  }
+  @keyframes draw {
+    from { stroke-dashoffset: 120; }
+    to { stroke-dashoffset: 0; }
+  }
+}
+
+html {
+  color-scheme: dark;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-run);
+  outline-offset: 2px;
+}
+
+.xterm .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "_comment": "Candidates only. Luca picks the final list (SPEC §11). `npm run gallery:check` warms each one and runs its test command; only verified repos should be approved.",
+  "repos": [
+    { "repo": "expressjs/cors", "stack": "node", "test": "npm test", "approved": false },
+    { "repo": "expressjs/body-parser", "stack": "node", "test": "npm test", "approved": false },
+    { "repo": "pillarjs/path-to-regexp", "stack": "node", "test": "npm test", "approved": false },
+    { "repo": "vercel/ms", "stack": "node", "test": "pnpm test", "approved": false },
+    { "repo": "sindresorhus/slugify", "stack": "node", "test": "npm test", "approved": false },
+    { "repo": "tj/commander.js", "stack": "node", "test": "npm test", "approved": false },
+    { "repo": "pallets/click", "stack": "python", "test": "python -m pytest -q", "approved": false },
+    { "repo": "pallets/itsdangerous", "stack": "python", "test": "python -m pytest -q", "approved": false },
+    { "repo": "psf/requests", "stack": "python", "test": "python -m pytest -q tests/test_utils.py", "approved": false },
+    { "repo": "fastapi/typer", "stack": "python", "test": "python -m pytest -q", "approved": false }
+  ]
+}

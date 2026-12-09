@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.next/
+dist/
+!.env.local.example
+
+# Local state: store (disk/sandbox IDs, sessions) and event logs
+.data/
+*.tsbuildinfo
+sweep*.json
