@@ -1,16 +1,18 @@
 /**
- * Compatibility sweep: warm each repo as a serverless disk, then run its tour end to end (scripts/tour-e2e.ts).
- * Finds generic gaps (install, detection, tour commands) across many repos. Disks are created through the normal
- * ownership-checked path; remove them afterwards with --cleanup (POST /internal/serverless/retire per repo).
+ * Compatibility sweep: set each repo up on its Archil disk, then run its tour end to end (scripts/tour-e2e.ts, against
+ * the app at APP_URL). Finds generic gaps (install, detection, tour commands) across many repos. Disks are created through
+ * the normal ownership-checked path. --cleanup retires each repo's disk; it's deleted (ownership-checked) once no live
+ * session mounts it.
  *
- * Usage: npx tsx --env-file=.env scripts/sweep.ts [--out file.json] [--concurrency 3] owner/repo ...
- *        npx tsx --env-file=.env scripts/sweep.ts --cleanup owner/repo ...
+ * Usage: npm run sweep -- [--out file.json] [--concurrency 3] owner/repo ...
+ *        npm run sweep -- --cleanup owner/repo ...
  */
-import "dotenv/config";
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
+import { parseRepo } from "../src/core/github";
+import { store } from "../src/core/store";
+import { gcRetiredDisks, warmupDisk, type DiskWarmupStep } from "../src/core/serverless/warmup";
 
-const base = process.env.ORCHESTRATOR_URL ?? "http://localhost:8787";
 const args = process.argv.slice(2);
 const opt = (name: string) => {
   const i = args.indexOf(name);
@@ -20,15 +22,19 @@ const cleanup = args.includes("--cleanup") ? (args.splice(args.indexOf("--cleanu
 const out = opt("--out") ?? "sweep.json";
 const concurrency = Number(opt("--concurrency") ?? 3);
 const repos = args.filter((a) => a.includes("/"));
-const headers = { "content-type": "application/json", "x-orchestrator-secret": process.env.ORCHESTRATOR_SECRET! };
-
-async function post(path: string, body: unknown) {
-  const r = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
-  return r.json() as Promise<any>;
-}
-
 if (cleanup) {
-  for (const repo of repos) console.log(repo, JSON.stringify(await post("/internal/serverless/retire", { repo })));
+  for (const repo of repos) {
+    const key = parseRepo(repo).key;
+    const s = await store.getRepoDisk(key);
+    if (!s?.diskId) {
+      console.log(repo, "no disk recorded");
+      continue;
+    }
+    await store.putRepoDisk(key, { status: "failed", error: "Removed; open it again to set it up.", retiredDisks: [...(s.retiredDisks ?? []), s.diskId] });
+    console.log(repo, `retired ${s.diskName}`);
+  }
+  const inUse = new Set((await store.listLive()).map((l) => l.repoDiskId));
+  console.log(`deleted ${await gcRetiredDisks(inUse)} disk(s); disks still mounted by a live session are deleted by the next sweep`);
   process.exit(0);
 }
 
@@ -42,7 +48,7 @@ const results: Result[] = [];
 function runTour(repo: string): Promise<Result["tour"]> {
   return new Promise((resolve) => {
     const t0 = performance.now();
-    const p = spawn("npx", ["tsx", "--env-file=.env", "scripts/tour-e2e.ts", repo, "--serverless"], { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn("npx", ["tsx", "scripts/tour-e2e.ts", repo], { stdio: ["ignore", "pipe", "pipe"] });
     let text = "";
     p.stdout.on("data", (d) => (text += d));
     p.stderr.on("data", (d) => (text += d));
@@ -66,7 +72,16 @@ function runTour(repo: string): Promise<Result["tour"]> {
 
 async function one(repo: string) {
   const t0 = performance.now();
-  const w = await post("/internal/warmup", { repo, mode: "serverless" }).catch((e) => ({ status: "failed", error: String(e) }));
+  const steps: DiskWarmupStep[] = [];
+  const ref = parseRepo(repo);
+  const existing = await store.getRepoDisk(ref.key);
+  const w: any =
+    existing?.status === "ready"
+      ? { status: "ready", already: true, manifest: existing.manifest }
+      : await warmupDisk(ref, { gallery: true, onStep: (s) => steps.push(s) }).then(
+          (rec) => ({ status: rec.status, manifest: rec.manifest, steps }),
+          (e) => ({ status: "failed", error: (e as Error).message, steps }),
+        );
   const m = w.manifest ?? {};
   const r: Result = {
     repo,

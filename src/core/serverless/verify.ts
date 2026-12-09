@@ -3,10 +3,10 @@
  * shown commands that actually work here. The command runs as the unprivileged visitor user with the same egress
  * policy as visitor commands; nothing is written to any disk.
  */
-import { archil, assertOwnedDiskId } from "../archil.js";
-import { egressPolicy } from "../network.js";
-import type { ServerlessRepo } from "../store.js";
-import { verifyScript } from "./scripts.js";
+import { archil, assertOwnedDiskId } from "../archil";
+import { egressPolicy } from "../network";
+import type { ServerlessRepo } from "../store";
+import { verifyScript } from "./scripts";
 
 export interface Verdict {
   ok: boolean;
@@ -20,7 +20,7 @@ export const VERIFY_TIMEOUT_SEC = 45;
 
 export async function verifyCommand(repo: ServerlessRepo, command: string): Promise<Verdict> {
   if (!repo.diskId) return { ok: false, exitCode: -1, ms: 0, tail: "no repo disk" };
-  assertOwnedDiskId(repo.diskId);
+  await assertOwnedDiskId(repo.diskId);
   try {
     const r = await archil().exec({
       disks: { repo: { disk: repo.diskId, readOnly: true } },

@@ -11,10 +11,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { getRawFile, getReadme, getRepoMeta, listTopLevel, type RepoRef } from "./github.js";
-import { store } from "./store.js";
-import type { Manifest } from "./manifest.js";
-import { verifyCommand, type Verdict } from "./serverless/verify.js";
+import { getRawFile, getReadme, getRepoMeta, listTopLevel, type RepoRef } from "./github";
+import { kv } from "./kv";
+import { store } from "./store";
+import type { Manifest } from "./manifest";
+import { verifyCommand, type Verdict } from "./serverless/verify";
 
 /** Runs a proposed command once against the repo (when a disk exists). */
 export type Verifier = (command: string) => Promise<Verdict>;
@@ -50,7 +51,7 @@ export interface Tour {
   generatedAt: string;
 }
 
-// ---------- context gathering (orchestrator-side, via GitHub; no sandbox needed) ----------
+// ---------- context gathering (server-side, via GitHub) ----------
 
 interface RepoContext {
   readme: string | null;
@@ -339,36 +340,30 @@ export function commandMatches(check: StepCheck, command: string, exitCode: numb
 // ---------- caching on the repo record ----------
 
 
-const building = new Map<string, Promise<Tour | undefined>>();
-
-/** Return the repo's tour, generating (once, deduped) if missing or stale. Never throws. */
-export function ensureTour(ref: RepoRef): Promise<Tour | undefined> {
-  const repo = store.getRepo(ref.key);
-  // Both modes run on the repo's Archil disk; its manifest drives the tour.
-  const m = repo?.serverless?.manifest;
-  if (!repo || !m) return Promise.resolve(undefined);
-  if (repo.tour && repo.tour.version === TOUR_VERSION && repo.tour.generatedAt >= m.createdAt) return Promise.resolve(repo.tour);
-  const inflight = building.get(ref.key);
-  if (inflight) return inflight;
-  const manifest = m;
-  const p = (async () => {
+/** Return the repo's tour, generating it if missing or stale (one build per repo at a time, a KV lock). Never throws. */
+export async function ensureTour(ref: RepoRef): Promise<Tour | undefined> {
+  try {
+    const repo = await store.getRepo(ref.key);
+    const sv = repo?.serverless;
+    const m = sv?.manifest;
+    if (!repo || !sv || !m) return undefined;
+    if (repo.tour && repo.tour.version === TOUR_VERSION && repo.tour.generatedAt >= m.createdAt) return repo.tour;
+    if (!(await kv().set(`tourlock:${ref.key}`, 1, { exSec: 600, nx: true }))) return undefined; // another instance is building it
     try {
       const description = repo.description !== undefined ? repo.description : (await getRepoMeta(ref).catch(() => null))?.description ?? null;
-      // Check Claude's commands against the repo's serverless disk when there is one (throwaway VMs, read-only).
-      const sv = store.getRepo(ref.key)?.serverless;
-      const verify: Verifier | undefined = sv?.status === "ready" && sv.diskId ? (cmd) => verifyCommand(sv, cmd) : undefined;
-      const tour = await buildTour(ref, manifest, description, verify);
-      store.patchRepo(ref.key, { tour, description });
+      // Check Claude's commands against the repo's disk (throwaway VMs, read-only).
+      const verify: Verifier | undefined = sv.status === "ready" && sv.diskId ? (cmd) => verifyCommand(sv, cmd) : undefined;
+      const tour = await buildTour(ref, m, description, verify);
+      await store.putTour(ref.key, tour);
+      if (repo.description === undefined) await store.patchRepo(ref.key, { description });
       return tour;
-    } catch (e) {
-      console.error(`tour for ${ref.key} failed:`, (e as Error).message);
-      return undefined;
     } finally {
-      building.delete(ref.key);
+      await kv().del(`tourlock:${ref.key}`);
     }
-  })();
-  building.set(ref.key, p);
-  return p;
+  } catch (e) {
+    console.error(`tour for ${ref.key} failed:`, (e as Error).message);
+    return undefined;
+  }
 }
 
 // ---------- serverless mode ----------

@@ -63,8 +63,8 @@ export const changesFromUpper =
   `rm -f /tmp/h/.ar-chg /tmp/h/.ar-ign`;
 
 /**
- * One visitor command. Emits the same OSC 777 prompt marker as the sandbox bashrc, with a 5th field:
- * base64 `git status --porcelain` (so the orchestrator learns changed files without another VM).
+ * One visitor command. Emits an OSC 777 prompt marker (see markers.ts) with a 5th field:
+ * base64 `git status --porcelain` (so the server learns changed files without another VM).
  */
 export function commandScript(opts: { command: string; cwd: string; n: number; env?: Record<string, string>; setup?: string | null }): string {
   const user = `
@@ -89,7 +89,7 @@ trap 'true' INT
 timeout --foreground -k 5 ${SERVERLESS_TIMEOUT_SEC} ${asVisitor(user)} _ ${q(opts.cwd)} ${q(b64(opts.command))}
 ec=$?
 cwd=$(cat /tmp/h/.cwd 2>/dev/null || echo ${WORKDIR})
-# Early 4-field marker: the command is done; the orchestrator stops sending keystrokes to this VM while it saves.
+# Early 4-field marker: the command is done; the server stops forwarding keystrokes to this VM while it saves.
 printf '\\033]777;archilrun;%s;%s;%s;\\007' "$ec" "${opts.n}" "$(printf %s "$cwd" | base64 -w0)"
 [ $ec -eq 124 ] && echo "archil.run: stopped after ${SERVERLESS_TIMEOUT_SEC}s (serverless commands are limited to ~5 min)" >&2
 [ -f /tmp/h/.env ] && cp /tmp/h/.env ${VM_ME}/env.sh
@@ -177,7 +177,7 @@ ${asVisitor(
 `;
 }
 
-/** Sandbox-mode paths that don't exist (or aren't writable) in an exec VM. VMs are throwaway, so caches go to /tmp. */
+/** Paths that must differ inside exec VMs: VMs are throwaway, so caches go to /tmp. */
 // uv-managed Pythons (downloaded when a repo pins e.g. .python-version 3.15) must live on the repo disk: the venv
 // symlinks to them, and /tmp vanishes with the warm-up VM (measured: rich's venv pointed at a deleted /tmp Python).
 export const VM_ENV_OVERRIDES: Record<string, string> = {
@@ -192,37 +192,4 @@ export function exportsFor(env: Record<string, string>): string {
     .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
     .map(([k, v]) => `export ${k}="${v.replace(/["\\`]/g, "\\$&")}";`)
     .join(" ");
-}
-
-// ---------- full machine: one long-running sandbox per visitor, same disk ----------
-// The sandbox mounts the repo disk read-only at VM_REPO (sandbox `mounts`), and the overlay is mounted once at boot
-// with the same paths as in exec VMs, so changesFromUpper works unchanged. No scratch disk: the upper layer lives on
-// the sandbox's tmpfs for the session and is deleted with the sandbox.
-
-export const MACHINE_BASHRC = "/tmp/ar/bashrc";
-export const MACHINE_NPROC = 512;
-
-/** Root setup at boot: overlay, python alias, the repo's per-VM setup, and the session shell's rc file. */
-export function machineSetupScript(opts: { bashrc: string; setup?: string | null }): string {
-  if (opts.bashrc.split("\n").includes("ARRC")) throw new Error("bashrc contains the heredoc delimiter");
-  return `set -eu
-U=/tmp/ar/u; W=/tmp/ar/w
-mkdir -p "$U" "$W" ${WORKDIR} /tmp/h && chown ${VISITOR_UID}:${VISITOR_UID} /tmp/h "$U"
-command -v python >/dev/null || ln -sf "$(command -v python3)" /usr/local/bin/python
-mount -t overlay overlay -o lowerdir=${VM_REPO}/${REPO_SUBDIR},upperdir="$U",workdir="$W" ${WORKDIR}
-${opts.setup ? `(${opts.setup}) >/dev/null 2>&1 || true` : ""}
-cat > ${MACHINE_BASHRC} <<'ARRC'
-${opts.bashrc}
-ARRC
-chmod 644 ${MACHINE_BASHRC}
-echo setup-ok`;
-}
-
-/** The visitor's interactive shell: uid 1000, a hard process limit (fork-bomb guard; root ignores nproc). */
-export function machineShellCommand(): string {
-  return (
-    `bash -c 'ulimit -Su ${MACHINE_NPROC}; ulimit -Hu ${MACHINE_NPROC}; ` +
-    `exec setpriv --reuid=${VISITOR_UID} --regid=${VISITOR_UID} --clear-groups env -i HOME=/tmp/h USER=visitor LANG=C.UTF-8 TERM=xterm-256color ` +
-    `PATH=${PATH} PAGER=cat GIT_PAGER=cat bash --rcfile ${MACHINE_BASHRC} -i'`
-  );
 }

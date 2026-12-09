@@ -1,22 +1,18 @@
 {
   "name": "archil-run",
   "version": "1.0.0",
-  "description": "",
+  "description": "Paste a public GitHub repo, get a terminal on an Archil disk. Next.js on Vercel.",
   "scripts": {
-    "typecheck": "tsc",
-    "session": "tsx src/cli/session.ts",
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "orchestrator": "tsx src/server/index.ts",
-    "dev:orchestrator": "tsx watch src/server/index.ts",
-    "e2e": "tsx scripts/ws-e2e.ts",
-    "gallery:check": "tsx scripts/gallery-check.ts",
-    "tour:e2e": "tsx scripts/tour-e2e.ts",
-    "probe:exec": "tsx scripts/exec-probe.ts",
-    "probe:exec2": "tsx scripts/exec-probe2.ts",
-    "disk:peek": "tsx scripts/disk-peek.ts",
-    "keys:e2e": "tsx scripts/serverless-keys-e2e.ts",
-    "sweep": "tsx --env-file=.env scripts/sweep.ts",
-    "probe:sandbox": "tsx --env-file=.env scripts/sandbox-mount-probe.ts"
+    "import-state": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/import-state.ts",
+    "tour:e2e": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/tour-e2e.ts",
+    "sweep": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/sweep.ts",
+    "disk:peek": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/disk-peek.ts",
+    "state:create": "tsx --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/state-create.ts"
   },
   "keywords": [],
   "author": "",
@@ -24,16 +20,25 @@
   "private": true,
   "dependencies": {
     "@anthropic-ai/sdk": "^1.17.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "disk": "^1.19.0",
-    "dotenv": "^18.0.10",
-    "ws": "^8.23.1",
+    "lucide-react": "^1.89.0",
+    "next": "^16.5.0",
+    "next-auth": "^5.0.0-beta.32",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tailwindcss/turbopack": "^4.3.3",
     "@types/node": "^26.6.11",
-    "@types/ws": "^8.18.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^5.9.3"
   },
   "type": "module"
 }

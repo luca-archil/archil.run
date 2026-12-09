@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MarkerParser } from "../src/core/markers.js";
+import { MarkerParser } from "../src/core/markers";
 
 const b = (s: string) => Buffer.from(s).toString("base64");
 const mk = (ec: number, n: number, cwd: string, cmd = "") => `\x1b]777;archilrun;${ec};${n};${b(cwd)};${b(cmd)}\x07`;

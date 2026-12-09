@@ -1,0 +1,58 @@
+# Deploying to Vercel
+
+Everything runs on Vercel: pages, API routes and a cron job. State lives on an Archil disk of our own (`ar-state-…`),
+so there is no database to provision.
+
+## 1. State disk
+
+Already created: `ar-state-nyw277`, ID `dsk-00000000001c8fa6`, holding the records of every disk archil.run created
+(imported from the old orchestrator). Use the same ID in production so local dev and the site share one set of records.
+(Starting fresh elsewhere: `npm run state:create`.)
+
+Local dev and production then share sessions and limits too. That's fine for a demo; if you want them separate later,
+create a second state disk for dev, but then only ONE of them may hold the repo disks' records, or a refresh in one
+would delete a disk the other still uses.
+
+## 2. GitHub OAuth app
+
+GitHub → Settings → Developer settings → OAuth Apps → New:
+- Homepage URL: `https://<your-domain>`
+- Callback URL: `https://<your-domain>/api/auth/callback/github`
+
+## 3. Environment variables (Production)
+
+| Variable | Value |
+|---|---|
+| `ARCHIL_API_KEY` | Archil API key (server only) |
+| `ARCHIL_REGION` | Region of that key: `aws-us-west-2` |
+| `ARCHIL_STATE_DISK_ID` | `dsk-00000000001c8fa6` |
+| `AUTH_SECRET` | `openssl rand -base64 32` |
+| `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | From the OAuth app |
+| `ADMIN_GITHUB_LOGINS` | Your GitHub login(s), comma-separated |
+| `CRON_SECRET` | `openssl rand -hex 32` (Vercel sends it to the cron route) |
+| `ANTHROPIC_API_KEY` | Optional: Claude-written tours |
+| `GITHUB_TOKEN` | Optional: higher GitHub API limits |
+| `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Optional bot check |
+
+## 4. Plan settings
+
+- **Pro plan** with Fluid compute (the default). Routes declare their own `maxDuration`: 800 s for starting a session
+  (a first visit clones and installs) and for the repo page's background refresh, 330 s for a command (commands stop at
+  280 s).
+- `vercel.json` pins functions to `pdx1` (us-west-2, next to the Archil region and the state disk) and runs
+  `/api/cron/sweep` every minute.
+
+## 5. Deploy
+
+Import `luca-archil/archil.run` in the Vercel dashboard (Add New → Project), set the variables, deploy. Then open
+`/admin` signed in as an admin: "State" should show the state disk.
+
+## Operating it
+
+- **Kill switch:** `/admin` → "Stop new sessions" (stored on the state disk; takes effect immediately).
+  `KILL_SWITCH=true` sets the default.
+- **Limits** (env): `SESSIONS_PER_USER_PER_DAY` (5), `SESSIONS_PER_USER_LIVE` (2), `MAX_SESSIONS` (100),
+  `WARMUPS_PER_DAY` (50), `SESSION_IDLE_SEC` (600), `SESSION_HARD_CAP_SEC` (1800).
+- **Cleanup** runs every minute from the cron: it ends idle and over-time sessions, deletes visitors' disks whose session
+  is gone, and deletes repo disks replaced by a refresh. It only touches disks recorded as created by archil.run, and
+  never the state disk.

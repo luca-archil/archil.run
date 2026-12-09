@@ -1,10 +1,10 @@
 /**
- * Egress policy for warm-up VMs, visitor VMs and full-machine sandboxes: package registries and git hosts only.
+ * Egress policy for warm-up VMs and visitor VMs: package registries and git hosts only.
  * With default "deny", mining pools, spam relays, and exfiltration endpoints are all blocked.
  * Docs: compute/sandboxes/firewall (Developer plan and up).
  */
 import type { SandboxNetwork } from "disk";
-import { config } from "./config.js";
+import { config } from "./config";
 
 export const EGRESS_ALLOW = [
   // npm / yarn / pnpm (corepack downloads pnpm and yarn from the npm registry)

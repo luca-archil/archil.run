@@ -3,10 +3,11 @@ node_modules/
 .env.*
 !.env.example
 .next/
+next-env.d.ts
+.vercel
 dist/
-!.env.local.example
 
-# Local state: store (disk/sandbox IDs, sessions) and event logs
+# Local state (dev): the KV file (disk IDs, repos, sessions) and the old orchestrator store
 .data/
 *.tsbuildinfo
 sweep*.json

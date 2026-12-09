@@ -1,0 +1,90 @@
+/** Shapes the server hands to the browser (pages and API routes). Types only. */
+export type RepoStatus = "cold" | "warming" | "ready" | "failed";
+
+export interface Manifest {
+  repo: string;
+  url: string;
+  defaultBranch: string;
+  sha: string;
+  stack: string;
+  installCommand: string | null;
+  scriptsIgnored: boolean;
+  installOk: boolean;
+  installMs: number;
+  cloneMs: number;
+  packageCount: number;
+  sizeBytes: number;
+  fileCount: number;
+  suggestedCommands: string[];
+  createdAt: string;
+}
+
+export type StepCheck = { kind: "prompt" } | { kind: "command"; match: string[]; success: boolean } | { kind: "file_changed" };
+
+export interface TourStep {
+  id: string;
+  title: string;
+  explain: string;
+  command?: string;
+  check: StepCheck;
+  reveal?: string;
+  kind: "archil" | "repo";
+}
+
+export interface Tour {
+  summary: string;
+  source: "claude" | "heuristic";
+  steps: TourStep[];
+  generatedAt: string;
+}
+
+export interface RepoView {
+  key: string;
+  /** The repo disk's status. */
+  status: RepoStatus;
+  /** A newer commit exists than the one on the disk. */
+  behind: boolean;
+  /** A new disk for the newer commit is being set up in the background. */
+  refreshing: boolean;
+  tour?: Tour;
+  description?: string | null;
+  serverless: {
+    status: RepoStatus;
+    diskName?: string;
+    manifest?: Manifest;
+    warmupMs?: number;
+    readyAt?: string;
+    error?: string;
+  };
+}
+
+export interface GalleryItem extends RepoView {
+  repo: string;
+  stack: string;
+  test: string;
+  approved: boolean;
+  /** Not in the curated list: someone opened it recently and its disk is ready. */
+  recent?: boolean;
+}
+
+export interface Stats {
+  warmups: number;
+  sessions: number;
+  installMsSaved: number;
+  medianWarmPromptMs: number | null;
+  medianColdPromptMs: number | null;
+  liveSessions: number;
+}
+
+export interface Compare {
+  sessions: number;
+  commands: number;
+  warmSamples: number;
+  medianWarmPromptMs: number | null;
+  warmupSamples: number;
+  medianWarmupMs: number | null;
+  vmStartSamples: number;
+  medianVmStartMs: number | null;
+  usdPerExec: number;
+  sessionCapSec: number;
+}

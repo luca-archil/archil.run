@@ -1,333 +1,180 @@
 /**
- * Serverless session: no sandbox. The visitor gets a terminal whose line editor runs here in the
- * orchestrator; each submitted command is ONE streamed `exec` (a fresh microVM) with:
+ * Serverless sessions, as stateless functions over the KV store, so each step can run in any Vercel function.
+ *
+ * A session is a record (live:<id>) plus the visitor's own Archil disk. Each command is ONE streamed exec (a fresh microVM):
  *   /mnt/archil/repo  the repo's Archil disk, read-only, shared by every visitor
  *   /mnt/archil/me    the visitor's own Archil disk, read-write (created for this session, deleted at the end)
  * See scripts.ts for how edits, cwd and env persist between VMs.
  *
- * While a command runs, keystrokes go straight to its PTY (so REPLs, prompts and Ctrl-C work).
+ * The browser runs the line editor. While a command runs, its keystrokes (REPL input, answers, Ctrl-C) are queued in
+ * the state store (in:<id>) by /input and forwarded by the function streaming that command, which checks the queue every 250 ms.
+ * Streamed execs can't be reattached from another request (the SDK has no attach for exec), hence the queue.
+ *
  * Command text stays in memory (step checks); it's never logged or put in an event.
  */
+import { randomBytes } from "node:crypto";
 import type { SandboxProcess } from "disk";
-import { archil, assertOwnedDiskId, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil.js";
-import { config } from "../config.js";
-import { SessionEvents } from "../events.js";
-import { UserFacingError, type RepoRef } from "../github.js";
-import { MarkerParser, type PromptMarker } from "../markers.js";
-import { egressPolicy } from "../network.js";
-import { liveSessions, newSessionId, registerLive, unregisterLive, type EndReason, type LiveSession, type StartOptions } from "../session.js";
-import { store, type ServerlessRepo } from "../store.js";
-import { commandMatches, ensureTour, tourForMode, type Tour } from "../tour.js";
-import { commandScript, diffScript, META_SUBDIR, VISITOR_UID, VM_REPO, WORKDIR } from "./scripts.js";
-import { gcRetiredDisks, warmupDisk } from "./warmup.js";
+import { archil, assertOwnedDiskId, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil";
+import { config, killSwitchOn } from "../config";
+import { makeEvent, type SessionEvent, type SessionEventType } from "../events";
+import { UserFacingError, type RepoRef } from "../github";
+import { kv } from "../kv";
+import { MarkerParser, type PromptMarker } from "../markers";
+import { egressPolicy } from "../network";
+import { store, type LiveState, type SessionRecord } from "../store";
+import { commandMatches, tourForMode, type Tour } from "../tour";
+import { commandScript, diffScript, META_SUBDIR, SERVERLESS_TIMEOUT_SEC, VISITOR_UID, VM_REPO, WORKDIR } from "./scripts";
+import { gcRetiredDisks, warmupDisk } from "./warmup";
 
-const SCROLLBACK_BYTES = 64 * 1024;
 /** Archil list price per serverless call at the default size (docs: $0.05 per 1,000). */
 export const USD_PER_CALL = 0.05 / 1000;
+/** How often a running command checks for queued keystrokes. */
+const INPUT_POLL_MS = 250;
+/** A run holds this lock; it outlives the longest command plus saving state. */
+const RUN_LOCK_SEC = SERVERLESS_TIMEOUT_SEC + 45;
 
-const C = { reset: "\x1b[0m", dim: "\x1b[2m", green: "\x1b[32m", blue: "\x1b[34m", cyan: "\x1b[36m", red: "\x1b[31m" };
+export type EndReason = "user" | "idle" | "hard_cap" | "disconnect" | "error" | "shutdown";
 
-interface ChangedPath {
-  status: string;
-  path: string;
+export interface Sink {
+  ev(e: SessionEvent): void;
+  /** Terminal bytes. */
+  out?(s: string): void;
 }
 
-export class ServerlessSession implements LiveSession {
-  readonly mode = "serverless" as const;
-  readonly events: SessionEvents;
-  readonly startedAt = performance.now();
-  readonly sandbox = undefined;
-  ended = false;
-  endReason?: EndReason;
-  commands = 0;
-  changedFiles = 0;
-  changedPaths: ChangedPath[] = [];
-  vms = 0;
-  vmMs = 0;
-  promptReadyMs?: number;
-  repoDiskId?: string;
-  scratchDiskId?: string;
+const C = { reset: "\x1b[0m", dim: "\x1b[2m", red: "\x1b[31m" };
+const newSessionId = () => `s_${randomBytes(9).toString("base64url")}`;
+const activeKey = (id: string) => `act:${id}`;
+const inputKey = (id: string) => `in:${id}`;
+const runKey = (id: string) => `run:${id}`;
+const endedKey = (id: string) => `ended:${id}`;
 
-  private repo?: ServerlessRepo;
-  private tour?: Tour;
-  private completed = new Set<string>();
-  private cols: number;
-  private rows: number;
-  private cwd = WORKDIR;
-  private n = 0;
-  // line editor
-  private ready = false;
-  private line = "";
-  private cursor = 0;
-  private history: string[] = [];
-  private histIdx = -1;
-  private typeahead = "";
-  // running command
-  private running?: SandboxProcess;
-  /** The user's command has exited (early marker); the VM is only saving state now. */
-  private cmdDone = false;
-  private busy = false;
-  // output
-  private scrollback = "";
-  private listeners = new Set<(s: string) => void>();
-  private idleTimer?: NodeJS.Timeout;
-  private hardTimer?: NodeJS.Timeout;
-  private endPromise?: Promise<void>;
-
-  constructor(readonly id: string, readonly ref: RepoRef, private opts: StartOptions) {
-    this.events = opts.events ?? new SessionEvents(id);
-    this.cols = opts.cols ?? 120;
-    this.rows = opts.rows ?? 32;
+export class SessionGoneError extends UserFacingError {
+  constructor(readonly ended?: SessionEvent) {
+    super("This session has ended.");
   }
+}
 
-  static launch(ref: RepoRef, opts: StartOptions = {}): { session: ServerlessSession; ready: Promise<ServerlessSession> } {
-    if (config.killSwitch) throw new UserFacingError("archil.run is paused right now. Try again later.");
-    const s = new ServerlessSession(opts.events?.session ?? newSessionId(), ref, opts);
-    registerLive(s);
-    const ready = s.boot().then(
-      () => s,
-      async (e) => {
-        s.events.emitEvent("error", { message: e instanceof UserFacingError ? e.message : "Session failed to start" });
-        if (!(e instanceof UserFacingError)) console.error(`[${s.id}] serverless boot failed:`, e);
-        await s.end("error");
-        throw e;
-      },
-    );
-    return { session: s, ready };
-  }
+/** Load a live session that belongs to `user`. Throws SessionGoneError (with the summary) once it has ended. */
+export async function loadSession(id: string, user: string): Promise<LiveState> {
+  const st = await store.getLive(id);
+  if (!st) throw new SessionGoneError((await kv().get<SessionEvent>(endedKey(id))) ?? undefined);
+  if (st.user !== user) throw new UserFacingError("Not your session.");
+  return st;
+}
 
-  // ---------- boot ----------
+const touch = (id: string) => kv().set(activeKey(id), Date.now(), { exSec: 6 * 3600 });
 
-  private async boot() {
-    const ev = this.events;
-    ev.emitEvent("session_started", { repo: this.ref.key, mode: "serverless" });
-    store.putSession({ id: this.id, repo: this.ref.key, user: this.opts.user, startedAt: new Date().toISOString(), commands: 0, mode: "serverless" });
+// ---------- start ----------
 
-    let repo = store.getRepo(this.ref.key)?.serverless;
+/**
+ * Start a session: set the repo up on its disk if needed (streaming warm-up steps), create the visitor's own disk,
+ * then report prompt_ready. On failure the session is cleaned up and an `error` event is sent.
+ */
+export async function startSession(ref: RepoRef, opts: { user: string; gallery?: boolean }, sink: Sink): Promise<LiveState | undefined> {
+  const id = newSessionId();
+  const t0 = performance.now();
+  const emit = (type: SessionEventType, f: Record<string, unknown> = {}) => sink.ev(makeEvent(id, type, f));
+  emit("session_started", { repo: ref.key, mode: "serverless" });
+  // The stats record is built here and written once, after the prompt (off the critical path).
+  const rec: SessionRecord = { id, repo: ref.key, user: opts.user, startedAt: new Date().toISOString(), commands: 0, mode: "serverless" };
+
+  let st: LiveState | undefined;
+  try {
+    let repo = await store.getRepoDisk(ref.key);
     if (!repo || repo.status !== "ready" || !repo.diskId) {
-      store.putSession({ ...store.getSession(this.id)!, cold: true });
-      repo = await warmupDisk(this.ref, { gallery: this.opts.gallery, onStep: (s) => ev.emitEvent("warmup_step", { ...s, mode: "serverless" }) });
+      rec.cold = true;
+      repo = await warmupDisk(ref, { gallery: opts.gallery, onStep: (s) => emit("warmup_step", { ...s, mode: "serverless" }) });
     }
-    this.repo = repo;
-    this.repoDiskId = repo.diskId!;
-    assertOwnedDiskId(this.repoDiskId);
-    store.patchRepo(this.ref.key, { lastVisitAt: new Date().toISOString() });
-    store.putSession({ ...store.getSession(this.id)!, installMsSaved: repo.manifest?.installOk ? repo.manifest.installMs : 0 });
-    if (this.ended) return;
+    await assertOwnedDiskId(repo.diskId!);
+    const installMsSaved = repo.manifest?.installOk ? repo.manifest.installMs : 0;
+    rec.installMsSaved = installMsSaved;
+    emit("disk_attached", { role: "repo", disk: repo.diskName, read_only: true, bytes: repo.manifest?.sizeBytes, files: repo.manifest?.fileCount });
 
-    void ensureTour(this.ref).then((t) => {
-      if (!t || this.ended) return;
-      this.tour = tourForMode(t, "serverless");
-      ev.emitEvent("tour_ready", { tour: this.tour });
-    });
+    // Record the session BEFORE creating its disk, so the sweep always knows whose disk it is.
+    st = {
+      id,
+      repo: ref.key,
+      owner: ref.owner,
+      name: ref.repo,
+      user: opts.user,
+      startedAt: Date.now(),
+      lastActiveAt: Date.now(),
+      cwd: WORKDIR,
+      n: 0,
+      commands: 0,
+      vms: 0,
+      vmMs: 0,
+      changed: [],
+      completed: [],
+      repoDiskId: repo.diskId!,
+      repoDiskName: repo.diskName,
+      installMsSaved,
+    };
+    await Promise.all([store.putLive(st, true), touch(id)]);
 
-    ev.emitEvent("disk_attached", { role: "repo", disk: repo.diskName, read_only: true, bytes: repo.manifest?.sizeBytes, files: repo.manifest?.fileCount });
+    const t1 = performance.now();
+    const scratch = await createOwnedDisk("scratch", ref.key, diskName("me", ref.key), { rootUid: VISITOR_UID, session: id });
+    st = { ...st, scratchDiskId: scratch.id, scratchDiskName: scratch.name };
+    await store.putLive(st);
+    rec.sandboxId = scratch.id;
+    emit("disk_created", { role: "scratch", disk: scratch.name, ms: Math.round(performance.now() - t1) });
 
-    // The visitor's own disk: where their edits and shell state live between VMs.
+    if (repo.tree?.length) emit("disk_tree", { entries: repo.tree, total_bytes: repo.tree.reduce((a, e) => a + e.bytes, 0) });
+    rec.promptReadyMs = Math.round(performance.now() - t0);
+    emit("prompt_ready", { ms: rec.promptReadyMs, cwd: WORKDIR, session: id });
+    await Promise.all([store.addSession(rec), store.patchRepo(ref.key, { lastVisitAt: new Date().toISOString() })]);
+    return st;
+  } catch (e) {
+    emit("error", { message: e instanceof UserFacingError ? e.message : "Session failed to start" });
+    if (!(e instanceof UserFacingError)) console.error(`[${id}] start failed:`, e);
+    await store.addSession({ ...rec, endedAt: new Date().toISOString(), endReason: "error" }).catch(() => {});
+    if (st) await endSession(id, "error").catch(() => {});
+    return undefined;
+  }
+}
+
+// ---------- one command = one VM ----------
+
+const disksFor = (st: LiveState) => ({ repo: { disk: st.repoDiskId, readOnly: true }, me: st.scratchDiskId! });
+
+async function tourFor(repoKey: string): Promise<Tour | undefined> {
+  const r = await store.getRepo(repoKey);
+  return r?.tour ? tourForMode(r.tour, "serverless") : undefined;
+}
+
+/** Steps a finished command (or the changed-file count) completes. */
+function stepsDone(tour: Tour | undefined, done: Set<string>, e: { command?: string; exitCode?: number; changed?: number }): { id: string; title: string }[] {
+  if (!tour) return [];
+  const out: { id: string; title: string }[] = [];
+  for (const step of tour.steps) {
+    if (done.has(step.id)) continue;
+    const c = step.check;
+    const ok = (c.kind === "command" && e.command !== undefined && commandMatches(c, e.command, e.exitCode ?? 0)) || (c.kind === "file_changed" && (e.changed ?? 0) > 0);
+    if (ok) {
+      out.push({ id: step.id, title: step.title });
+      done.add(step.id);
+      if (e.command !== undefined) break; // one command completes one step
+    }
+  }
+  return out;
+}
+
+/** Run one command in a fresh VM, streaming its output to `sink`. Keystrokes queued by /input are forwarded meanwhile. */
+export async function runCommand(id: string, user: string, command: string, size: { cols: number; rows: number }, sink: Sink, signal?: AbortSignal): Promise<void> {
+  let st = await loadSession(id, user);
+  const [paused, repo] = await Promise.all([killSwitchOn(), store.getRepoDisk(st.repo)]);
+  if (paused) throw new UserFacingError("archil.run is paused right now.");
+  if (!st.scratchDiskId) throw new UserFacingError("Your disk isn't ready yet.");
+  if (!(await kv().set(runKey(id), 1, { exSec: RUN_LOCK_SEC, nx: true }))) throw new UserFacingError("A command is already running in this session.");
+  const emit = (type: SessionEventType, f: Record<string, unknown> = {}) => sink.ev(makeEvent(id, type, f));
+  const out = (s: string) => sink.out?.(s);
+  try {
+    await Promise.all([touch(id), kv().ldel(inputKey(id))]);
+    const n = st.n + 1;
+    const cols = Math.max(10, Math.min(500, Math.floor(size.cols) || 120));
+    const rows = Math.max(4, Math.min(200, Math.floor(size.rows) || 32));
     const t0 = performance.now();
-    const scratch = await createOwnedDisk("scratch", this.ref.key, diskName("me", this.ref.key), VISITOR_UID);
-    this.scratchDiskId = scratch.id;
-    ev.emitEvent("disk_created", { role: "scratch", disk: scratch.name, ms: Math.round(performance.now() - t0) });
-    store.putSession({ ...store.getSession(this.id)!, sandboxId: scratch.id });
-    if (this.ended) {
-      await this.endPromise;
-      if (!store.getOwnedDisk(scratch.id)?.deletedAt) await destroyOwnedDisk(scratch.id).catch(() => {});
-      return;
-    }
-
-    if (repo.tree?.length) ev.emitEvent("disk_tree", { entries: repo.tree, total_bytes: repo.tree.reduce((a, e) => a + e.bytes, 0) });
-
-    this.promptReadyMs = Math.round(performance.now() - this.startedAt);
-    ev.emitEvent("prompt_ready", { ms: this.promptReadyMs, cwd: this.cwd });
-    store.putSession({ ...store.getSession(this.id)!, promptReadyMs: this.promptReadyMs });
-    this.out(
-      `${C.dim}Serverless shell. There is no machine here: every command you run boots a fresh Archil VM with\r\n` +
-        `${this.ref.key}'s disk attached (read-only) plus your own disk (read-write), then shuts it down.${C.reset}\r\n\r\n`,
-    );
-    this.ready = true;
-    this.prompt();
-    this.resetIdle();
-    this.hardTimer = setTimeout(() => void this.end("hard_cap"), config.sessionHardCapSec * 1000);
-  }
-
-  // ---------- terminal I/O ----------
-
-  private out(s: string) {
-    this.scrollback = (this.scrollback + s).slice(-SCROLLBACK_BYTES);
-    for (const l of this.listeners) l(s);
-  }
-
-  onData(fn: (s: string) => void): () => void {
-    if (this.scrollback) fn(this.scrollback);
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-
-  private promptText() {
-    const rel = this.cwd === WORKDIR ? "" : this.cwd.startsWith(WORKDIR + "/") ? this.cwd.slice(WORKDIR.length) : ` ${this.cwd}`;
-    return `${C.green}visitor@archil${C.reset}:${C.blue}${this.ref.repo}${rel}${C.reset}$ `;
-  }
-  private prompt() {
-    this.line = "";
-    this.cursor = 0;
-    this.histIdx = -1;
-    this.out(this.promptText());
-  }
-  private redraw() {
-    const back = this.line.length - this.cursor;
-    this.out(`\r${this.promptText()}${this.line}\x1b[K${back ? `\x1b[${back}D` : ""}`);
-  }
-
-  async write(data: string) {
-    if (this.ended) return;
-    this.resetIdle();
-    if (this.running && !this.cmdDone) {
-      await this.running.sendInput(data).catch(() => {});
-      return;
-    }
-    if (!this.ready || this.busy) {
-      this.typeahead += data;
-      return;
-    }
-    this.edit(data);
-  }
-
-  /** Minimal readline: insert, backspace, delete, ←/→, home/end, ↑/↓ history, ^C, ^D, ^L, ^U, ^W. */
-  private edit(data: string) {
-    for (let i = 0; i < data.length; i++) {
-      const ch = data[i];
-      if (ch === "\x1b") {
-        const m = /^\x1b(?:\[([0-9;]*)([A-Za-z~])|O([A-Za-z]))/.exec(data.slice(i));
-        if (!m) continue;
-        i += m[0].length - 1;
-        const key = (m[2] ?? m[3]) + (m[1] ? `:${m[1]}` : "");
-        if (key === "D" && this.cursor > 0) this.cursor--;
-        else if (key === "C" && this.cursor < this.line.length) this.cursor++;
-        else if (key === "H" || key === "~:1") this.cursor = 0;
-        else if (key === "F" || key === "~:4") this.cursor = this.line.length;
-        else if (key === "~:3" && this.cursor < this.line.length) this.line = this.line.slice(0, this.cursor) + this.line.slice(this.cursor + 1);
-        else if (key === "A" || key === "B") {
-          if (!this.history.length) continue;
-          if (key === "A") this.histIdx = this.histIdx === -1 ? this.history.length - 1 : Math.max(0, this.histIdx - 1);
-          else this.histIdx = this.histIdx === -1 ? -1 : this.histIdx + 1;
-          if (this.histIdx >= this.history.length) this.histIdx = -1;
-          this.line = this.histIdx === -1 ? "" : this.history[this.histIdx];
-          this.cursor = this.line.length;
-        }
-        this.redraw();
-        continue;
-      }
-      if (ch === "\r" || ch === "\n") {
-        if (ch === "\r" && data[i + 1] === "\n") i++;
-        const rest = data.slice(i + 1);
-        const line = this.line;
-        this.out("\r\n");
-        this.typeahead = rest + this.typeahead;
-        void this.submit(line);
-        return;
-      }
-      if (ch === "\x7f" || ch === "\b") {
-        if (this.cursor > 0) {
-          this.line = this.line.slice(0, this.cursor - 1) + this.line.slice(this.cursor);
-          this.cursor--;
-          this.redraw();
-        }
-        continue;
-      }
-      if (ch === "\x03") {
-        this.out("^C\r\n");
-        this.prompt();
-        continue;
-      }
-      if (ch === "\x04") {
-        if (!this.line) {
-          this.out("exit\r\n");
-          void this.end("user");
-          return;
-        }
-        continue;
-      }
-      if (ch === "\x0c") {
-        this.out("\x1b[H\x1b[2J");
-        this.redraw();
-        continue;
-      }
-      if (ch === "\x15") {
-        this.line = this.line.slice(this.cursor);
-        this.cursor = 0;
-        this.redraw();
-        continue;
-      }
-      if (ch === "\x17") {
-        const before = this.line.slice(0, this.cursor).replace(/\S+\s*$/, "");
-        this.line = before + this.line.slice(this.cursor);
-        this.cursor = before.length;
-        this.redraw();
-        continue;
-      }
-      if (ch === "\x01") {
-        this.cursor = 0;
-        this.redraw();
-        continue;
-      }
-      if (ch === "\x05") {
-        this.cursor = this.line.length;
-        this.redraw();
-        continue;
-      }
-      if (ch === "\t") {
-        this.out("\x07"); // no completion: each keystroke would need a VM
-        continue;
-      }
-      if (ch < " ") continue;
-      this.line = this.line.slice(0, this.cursor) + ch + this.line.slice(this.cursor);
-      this.cursor++;
-      if (this.cursor === this.line.length) this.out(ch);
-      else this.redraw();
-    }
-  }
-
-  private drainTypeahead() {
-    if (!this.typeahead || this.running || this.busy || this.ended) return;
-    const t = this.typeahead;
-    this.typeahead = "";
-    this.edit(t);
-  }
-
-  private async submit(raw: string) {
-    const line = raw.trim();
-    if (!line) {
-      this.prompt();
-      this.drainTypeahead();
-      return;
-    }
-    if (this.history.at(-1) !== line) this.history.push(line);
-    if (this.history.length > 200) this.history.shift();
-    if (line === "exit" || line === "logout") {
-      void this.end("user");
-      return;
-    }
-    this.busy = true;
-    try {
-      await this.runCommand(raw);
-    } finally {
-      this.busy = false;
-    }
-    if (this.ended) return;
-    this.prompt();
-    this.drainTypeahead();
-  }
-
-  // ---------- one command = one VM ----------
-
-  private disks() {
-    return { repo: { disk: this.repoDiskId!, readOnly: true }, me: this.scratchDiskId! };
-  }
-
-  private async runCommand(command: string) {
-    const n = ++this.n;
-    const t0 = performance.now();
-    this.events.emitEvent("vm_started", { n, kind: "command" });
+    emit("vm_started", { n, kind: "command" });
     const parser = new MarkerParser();
     const dec = new TextDecoder();
     let marker: PromptMarker | undefined;
@@ -335,26 +182,47 @@ export class ServerlessSession implements LiveSession {
     let startMs = 0;
     let lastChar = "\n";
     let exitCode: number | undefined;
+    let proc: SandboxProcess | undefined;
+    let cmdDone = false;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const onAbort = () => void proc?.kill().catch(() => {});
+    signal?.addEventListener("abort", onAbort);
     try {
-      const proc = await archil().exec({
+      proc = await archil().exec({
         stream: true,
-        disks: this.disks(),
-        command: commandScript({ command, cwd: this.cwd, n, env: this.repo?.manifest?.env, setup: this.repo?.vmSetup }),
-        terminal: { cols: this.cols, rows: this.rows },
+        disks: disksFor(st),
+        command: commandScript({ command, cwd: st.cwd, n, env: repo?.manifest?.env, setup: repo?.vmSetup }),
+        terminal: { cols, rows },
         network: egressPolicy(),
       });
       startMs = Math.round(performance.now() - t0);
-      this.cmdDone = false;
-      this.running = proc;
+      if (signal?.aborted) onAbort();
+      let polling = false;
+      poll = setInterval(async () => {
+        if (polling || cmdDone) return;
+        polling = true;
+        try {
+          const items = await kv().lpopAll<{ d?: string; c?: number; r?: number; kill?: boolean }>(inputKey(id), 200);
+          for (const it of items) {
+            if (it.kill) await proc!.kill().catch(() => {});
+            else if (typeof it.d === "string" && !cmdDone) await proc!.sendInput(it.d).catch(() => {});
+            else if (it.c && it.r) await proc!.resize({ cols: Math.max(10, Math.min(500, it.c)), rows: Math.max(4, Math.min(200, it.r)) }).catch(() => {});
+          }
+        } catch {
+          /* next tick */
+        } finally {
+          polling = false;
+        }
+      }, INPUT_POLL_MS);
       for await (const c of proc.output) {
         firstByteMs ??= Math.round(performance.now() - t0);
         const r = parser.push(dec.decode(c.data, { stream: true }));
         if (r.text) {
           lastChar = r.text.at(-1)!;
-          this.out(r.text);
+          out(r.text);
         }
         for (const mk of r.markers) {
-          if (mk.status === undefined) this.cmdDone = true; // early marker: stop forwarding input
+          if (mk.status === undefined) cmdDone = true; // early marker: the command exited, the VM is saving state
           else marker = mk;
         }
       }
@@ -362,183 +230,204 @@ export class ServerlessSession implements LiveSession {
       exitCode = marker?.exitCode ?? res.exitCode;
     } catch (e) {
       const msg = (e as Error).message ?? "exec failed";
-      this.out(`${C.red}archil.run: couldn't start a VM for that command (${msg.slice(0, 160)})${C.reset}\r\n`);
+      out(`${C.red}archil.run: couldn't start a VM for that command (${msg.slice(0, 160)})${C.reset}\r\n`);
       lastChar = "\n";
-      this.events.emitEvent("vm_failed", { n, message: msg.slice(0, 200) });
+      emit("vm_failed", { n, message: msg.slice(0, 200) });
     } finally {
-      this.running = undefined;
+      clearInterval(poll);
+      signal?.removeEventListener("abort", onAbort);
     }
-    if (lastChar !== "\n") this.out(`${C.dim}⏎${C.reset}\r\n`);
+    if (lastChar !== "\n") out(`${C.dim}⏎${C.reset}\r\n`);
 
     const totalMs = Math.round(performance.now() - t0);
-    this.vms++;
-    this.vmMs += totalMs;
-    this.events.emitEvent("vm_finished", {
-      n,
-      kind: "command",
-      exit_code: exitCode,
-      start_ms: startMs,
-      first_byte_ms: firstByteMs,
-      total_ms: totalMs,
-      vms: this.vms,
-      vm_ms: this.vmMs,
-      est_usd: +(this.vms * USD_PER_CALL).toFixed(6),
-    });
+    // Re-read: a diff or skip may have updated the record meanwhile.
+    const [fresh, tour, rec, others] = await Promise.all([store.getLive(id), tourFor(st.repo), store.getSession(id), otherVisitors(st)]);
+    st = fresh ?? st;
+    const baseline = new Set(repo?.baselineStatus ?? []);
+    const changed = marker
+      ? (marker.status ?? "")
+          .split("\n")
+          .filter((l) => l.length > 3 && !baseline.has(l))
+          .map((l) => ({ status: l.slice(0, 2), path: l.slice(3).replace(/^"(.*)"$/, "$1") }))
+      : st.changed;
+    const done = new Set(st.completed);
+    const steps = [...stepsDone(tour, done, { command, exitCode: exitCode ?? -1 }), ...stepsDone(tour, done, { changed: changed.length })];
+    st = {
+      ...st,
+      n: Math.max(st.n, n),
+      cwd: marker?.cwd || st.cwd,
+      commands: st.commands + 1,
+      vms: st.vms + 1,
+      vmMs: st.vmMs + totalMs,
+      changed,
+      completed: [...done],
+      lastActiveAt: Date.now(),
+    };
+    await Promise.all([
+      store.putLive(st),
+      touch(id),
+      rec ? store.putSession({ ...rec, commands: st.commands, filesChanged: changed.length, vmStartMs: startMs > 0 && (rec.vmStartMs?.length ?? 0) < 50 ? [...(rec.vmStartMs ?? []), startMs] : rec.vmStartMs }) : null,
+    ]);
 
-    this.commands++;
-    const rec = store.getSession(this.id);
-    if (rec && startMs > 0 && (rec.vmStartMs?.length ?? 0) < 50) store.putSession({ ...rec, vmStartMs: [...(rec.vmStartMs ?? []), startMs] });
-    if (marker) {
-      this.cwd = marker.cwd || this.cwd;
-      this.applyStatus(marker.status ?? "");
+    emit("vm_finished", { n, kind: "command", exit_code: exitCode, start_ms: startMs, first_byte_ms: firstByteMs, total_ms: totalMs, vms: st.vms, vm_ms: st.vmMs, est_usd: +(st.vms * USD_PER_CALL).toFixed(6) });
+    emit("command_finished", { exit_code: exitCode ?? -1, cwd: st.cwd, duration_ms: totalMs, count: st.commands });
+    emit("disk_stats", { changed_files: changed.length, changed, live_forks: others });
+    for (const s of steps) emit("step_completed", { step: s.id, title: s.title, skipped: false, done: done.size, total: tour!.steps.length });
+  } finally {
+    await kv().del(runKey(id));
+  }
+}
+
+async function otherVisitors(st: LiveState) {
+  return (await store.listLive()).filter((s) => s.id !== st.id && s.repo === st.repo).length;
+}
+
+/** Queue terminal input (or a resize) for the command running in this session. */
+export async function queueInput(id: string, user: string, item: { d?: string; c?: number; r?: number }) {
+  await loadSession(id, user);
+  await Promise.all([kv().rpush(inputKey(id), item), touch(id)]);
+}
+
+// ---------- tour ----------
+
+export async function skipStep(id: string, user: string, stepId: string): Promise<SessionEvent | null> {
+  const st = await loadSession(id, user);
+  const tour = await tourFor(st.repo);
+  const step = tour?.steps.find((s) => s.id === stepId);
+  if (!step || st.completed.includes(stepId)) return null;
+  const completed = [...st.completed, stepId];
+  await store.putLive({ ...st, completed });
+  return makeEvent(id, "step_completed", { step: stepId, title: step.title, skipped: true, done: completed.length, total: tour!.steps.length });
+}
+
+// ---------- inspection (each is a VM too) ----------
+
+async function inspectExec(st: LiveState, kind: string, command: string, disks: Record<string, unknown>) {
+  const n = st.n + 1;
+  const events: SessionEvent[] = [makeEvent(st.id, "vm_started", { n, kind })];
+  const t0 = performance.now();
+  const r = await archil().exec({ disks: disks as never, command });
+  const totalMs = Math.round(performance.now() - t0);
+  const cur = (await store.getLive(st.id)) ?? st;
+  const next = { ...cur, n: Math.max(cur.n, n), vms: cur.vms + 1, vmMs: cur.vmMs + totalMs };
+  await store.putLive(next);
+  events.push(makeEvent(st.id, "vm_finished", { n, kind, exit_code: r.exitCode, total_ms: totalMs, vms: next.vms, vm_ms: next.vmMs, est_usd: +(next.vms * USD_PER_CALL).toFixed(6) }));
+  return { r, events };
+}
+
+export async function diff(id: string, user: string, path: string) {
+  const st = await loadSession(id, user);
+  if (!st.scratchDiskId) throw new UserFacingError("Your disk isn't ready yet.");
+  const entry = st.changed.find((c) => c.path === path);
+  if (!entry) throw new UserFacingError("That file isn't in your changed list.");
+  await touch(id);
+  const { r, events } = await inspectExec(st, "diff", diffScript(entry.path, entry.status === "??"), disksFor(st));
+  return { path: entry.path, status: entry.status, text: r.stdout, truncated: r.stdout.length >= 40000, events };
+}
+
+export async function installLog(id: string, user: string) {
+  const st = await loadSession(id, user);
+  await touch(id);
+  const { r, events } = await inspectExec(st, "install_log", `tail -c 20000 ${VM_REPO}/${META_SUBDIR}/install.log 2>/dev/null || echo "(no install log)"`, {
+    repo: { disk: st.repoDiskId, readOnly: true },
+  });
+  return { text: r.stdout, events };
+}
+
+// ---------- end ----------
+
+/**
+ * End a session: stop its running command, delete the visitor's disk (ownership-checked), record the summary.
+ * Idempotent; returns the session_ended event (also kept for an hour so a late request can show it).
+ */
+export async function endSession(id: string, reason: EndReason): Promise<SessionEvent[]> {
+  const st = await store.getLive(id);
+  if (!st) {
+    const ended = await kv().get<SessionEvent>(endedKey(id));
+    return ended ? [ended] : [];
+  }
+  if (!(await kv().set(`ending:${id}`, 1, { exSec: 120, nx: true }))) return [];
+  const events: SessionEvent[] = [];
+  try {
+    // Stop a running command (its function forwards the kill), then wait briefly for it to let go of the disk.
+    if (await kv().get(runKey(id))) {
+      await kv().rpush(inputKey(id), { kill: true });
+      for (let i = 0; i < 20 && (await kv().get(runKey(id))); i++) await new Promise((r) => setTimeout(r, 250));
     }
-    this.events.emitEvent("command_finished", { exit_code: exitCode ?? -1, cwd: this.cwd, duration_ms: totalMs, count: this.commands });
-    this.events.emitEvent("disk_stats", { changed_files: this.changedFiles, changed: this.changedPaths, live_forks: this.otherVisitors() });
-    this.checkSteps({ command, exitCode: exitCode ?? -1 });
-    this.checkSteps({ changed: this.changedFiles });
-  }
-
-  private applyStatus(porcelain: string) {
-    const baseline = new Set(this.repo?.baselineStatus ?? []);
-    const rows = porcelain.split("\n").filter((l) => l.length > 3 && !baseline.has(l));
-    this.changedPaths = rows.map((l) => ({ status: l.slice(0, 2), path: l.slice(3).replace(/^"(.*)"$/, "$1") }));
-    this.changedFiles = rows.length;
-  }
-
-  private otherVisitors() {
-    return liveSessions().filter((s) => s !== this && s.mode === "serverless" && s.ref.key === this.ref.key && !s.ended).length;
-  }
-
-  async resize(cols: number, rows: number) {
-    this.cols = Math.max(10, Math.min(500, Math.floor(cols)));
-    this.rows = Math.max(4, Math.min(200, Math.floor(rows)));
-    await this.running?.resize({ cols: this.cols, rows: this.rows }).catch(() => {});
-  }
-
-  // ---------- tour ----------
-
-  private checkSteps(e: { command?: string; exitCode?: number; changed?: number }) {
-    if (!this.tour) return;
-    for (const step of this.tour.steps) {
-      if (this.completed.has(step.id)) continue;
-      const c = step.check;
-      const done =
-        (c.kind === "command" && e.command !== undefined && commandMatches(c, e.command, e.exitCode ?? 0)) ||
-        (c.kind === "file_changed" && (e.changed ?? 0) > 0);
-      if (done) {
-        this.completeStep(step.id, false);
-        if (e.command !== undefined) return;
+    if (st.scratchDiskId) {
+      const t0 = performance.now();
+      try {
+        await destroyOwnedDisk(st.scratchDiskId);
+        events.push(makeEvent(id, "disk_deleted", { role: "scratch", ms: Math.round(performance.now() - t0) }));
+      } catch (e) {
+        // The sweep retries: the disk is recorded as ours with this session, which is no longer live.
+        console.error(`[${id}] failed to delete scratch disk:`, (e as Error).message);
       }
     }
-  }
-
-  private completeStep(id: string, skipped: boolean) {
-    const step = this.tour?.steps.find((s) => s.id === id);
-    if (!step || this.completed.has(id)) return;
-    this.completed.add(id);
-    this.events.emitEvent("step_completed", { step: id, title: step.title, skipped, done: this.completed.size, total: this.tour!.steps.length });
-  }
-
-  skipStep(id: string) {
-    if (!this.ended) this.completeStep(id, true);
-  }
-
-  // ---------- inspection (each is a VM too) ----------
-
-  private async inspectExec(kind: string, command: string, disks: Record<string, unknown>) {
-    const n = ++this.n;
-    const t0 = performance.now();
-    this.events.emitEvent("vm_started", { n, kind });
-    const r = await archil().exec({ disks: disks as never, command });
-    const totalMs = Math.round(performance.now() - t0);
-    this.vms++;
-    this.vmMs += totalMs;
-    this.events.emitEvent("vm_finished", { n, kind, exit_code: r.exitCode, total_ms: totalMs, vms: this.vms, vm_ms: this.vmMs, est_usd: +(this.vms * USD_PER_CALL).toFixed(6) });
-    return r;
-  }
-
-  async diff(path: string) {
-    if (this.ended || !this.scratchDiskId) throw new UserFacingError("Session ended.");
-    const entry = this.changedPaths.find((c) => c.path === path);
-    if (!entry) throw new UserFacingError("That file isn't in your changed list.");
-    this.resetIdle();
-    const r = await this.inspectExec("diff", diffScript(entry.path, entry.status === "??"), this.disks());
-    return { path: entry.path, status: entry.status, text: r.stdout, truncated: r.stdout.length >= 40000 };
-  }
-
-  async peekInstallLog() {
-    if (this.ended || !this.repoDiskId) throw new UserFacingError("Session ended.");
-    const r = await this.inspectExec("install_log", `tail -c 20000 ${VM_REPO}/${META_SUBDIR}/install.log 2>/dev/null || echo "(no install log)"`, {
-      repo: { disk: this.repoDiskId, readOnly: true },
+    const durationMs = Date.now() - st.startedAt;
+    const ended = makeEvent(id, "session_ended", {
+      reason,
+      mode: "serverless",
+      duration_ms: durationMs,
+      commands: st.commands,
+      changed_files: st.changed.length,
+      install_ms_saved: st.installMsSaved,
+      vms: st.vms,
+      vm_ms: st.vmMs,
+      est_usd: +(st.vms * USD_PER_CALL).toFixed(6),
     });
-    return r.stdout;
-  }
-
-  // ---------- lifecycle ----------
-
-  private resetIdle() {
-    clearTimeout(this.idleTimer);
-    this.idleTimer = setTimeout(() => void this.end("idle"), config.sessionIdleSec * 1000);
-  }
-
-  end(reason: EndReason): Promise<void> {
-    if (this.endPromise) return this.endPromise;
-    this.ended = true;
-    this.endReason = reason;
-    clearTimeout(this.idleTimer);
-    clearTimeout(this.hardTimer);
-    this.endPromise = (async () => {
-      await this.running?.kill().catch(() => {});
-      if (this.scratchDiskId) {
-        const t0 = performance.now();
-        try {
-          await destroyOwnedDisk(this.scratchDiskId);
-          this.events.emitEvent("disk_deleted", { role: "scratch", ms: Math.round(performance.now() - t0) });
-        } catch (e) {
-          console.error(`[${this.id}] failed to delete scratch disk:`, (e as Error).message);
-        }
-      }
-      const durationMs = Math.round(performance.now() - this.startedAt);
-      this.events.emitEvent("session_ended", {
-        reason,
-        mode: "serverless",
-        duration_ms: durationMs,
-        commands: this.commands,
-        changed_files: this.changedFiles,
-        install_ms_saved: this.repo?.manifest?.installOk ? this.repo.manifest.installMs : 0,
-        vms: this.vms,
-        vm_ms: this.vmMs,
-        est_usd: +(this.vms * USD_PER_CALL).toFixed(6),
-      });
-      const rec = store.getSession(this.id);
-      if (rec) store.putSession({ ...rec, endedAt: new Date().toISOString(), endReason: reason, commands: this.commands, filesChanged: this.changedFiles });
-      unregisterLive(this.id);
-      void gcDisks().catch(() => {});
-    })();
-    return this.endPromise;
+    events.push(ended);
+    await kv().set(endedKey(id), ended, { exSec: 3600 });
+    await store.patchSession(id, { endedAt: new Date().toISOString(), endReason: reason, commands: st.commands, filesChanged: st.changed.length });
+    await store.dropLive(id);
+    await kv().del(activeKey(id));
+    return events;
+  } finally {
+    await kv().del(`ending:${id}`);
   }
 }
 
-/** Repo disks in use by live serverless sessions (so a re-warm doesn't delete them underneath). */
-function disksInUse() {
-  return new Set(liveSessions().flatMap((s) => (s.repoDiskId ? [s.repoDiskId] : [])));
-}
-export function gcDisks() {
-  return gcRetiredDisks(disksInUse());
-}
+// ---------- sweep (cron, and opportunistically after requests) ----------
 
-/** After a crash: delete scratch disks we created that no live session owns. Store records only; never lists. */
-export async function reapOrphanedScratchDisks(): Promise<number> {
-  const liveIds = new Set(liveSessions().flatMap((s) => (s instanceof ServerlessSession && s.scratchDiskId ? [s.scratchDiskId] : [])));
-  let n = 0;
-  for (const d of store.liveOwnedDisks()) {
-    if (d.role !== "scratch" || liveIds.has(d.id)) continue;
+/**
+ * Housekeeping, safe to run anywhere at any time:
+ *  - end sessions idle for SESSION_IDLE_SEC or older than SESSION_HARD_CAP_SEC,
+ *  - delete scratch disks we recorded whose session is no longer live (crashed functions, failed deletes),
+ *  - delete repo disks retired by refreshes once no live session mounts them.
+ * Works only from our own records (never lists Archil resources); every delete goes through destroyOwnedDisk.
+ */
+export async function sweep(): Promise<{ ended: number; scratchDeleted: number; retiredDeleted: number }> {
+  const now = Date.now();
+  let ended = 0;
+  const live = await store.listLive();
+  for (const st of live) {
+    const act = (await kv().get<number>(activeKey(st.id))) ?? st.lastActiveAt;
+    const reason: EndReason | null = now - st.startedAt > config.sessionHardCapSec * 1000 ? "hard_cap" : now - act > config.sessionIdleSec * 1000 ? "idle" : null;
+    if (!reason) continue;
+    if (reason === "idle" && (await kv().get(runKey(st.id)))) continue; // a running command counts as activity
+    const evs = await endSession(st.id, reason).catch((e) => (console.error(`sweep end ${st.id}:`, (e as Error).message), []));
+    if (evs.length) ended++;
+  }
+  const liveIds = new Set(await store.liveIds());
+  let scratchDeleted = 0;
+  for (const d of await store.liveOwnedDisks()) {
+    if (d.role !== "scratch") continue;
+    const ageMs = now - Date.parse(d.createdAt);
+    // Give a just-created disk time for its session record to land.
+    if ((d.session && liveIds.has(d.session)) || ageMs < 5 * 60_000) continue;
     try {
       await destroyOwnedDisk(d.id);
-      n++;
+      scratchDeleted++;
     } catch (e) {
-      console.error(`reap disk ${d.name} failed:`, (e as Error).message);
+      console.error(`sweep scratch ${d.name}:`, (e as Error).message);
     }
   }
-  return n;
+  const inUse = new Set((await store.listLive()).map((s) => s.repoDiskId));
+  const retiredDeleted = await gcRetiredDisks(inUse);
+  return { ended, scratchDeleted, retiredDeleted };
+}
+
+/** Run the sweep at most once a minute (for dev, where there is no cron; harmless in production). */
+export async function maybeSweep() {
+  if (await kv().set("sweep:recent", 1, { exSec: 60, nx: true })) await sweep().catch((e) => console.error("sweep:", (e as Error).message));
 }

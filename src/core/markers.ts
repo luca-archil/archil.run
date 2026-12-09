@@ -1,5 +1,5 @@
 /**
- * Strips archil.run OSC 777 prompt markers from a PTY stream (see manifest.ts `bashrc`), handling
+ * Strips archil.run OSC 777 prompt markers from a PTY stream (emitted by commandScript in serverless/scripts.ts), handling
  * markers split across chunks. Everything else passes through untouched.
  */
 export interface PromptMarker {

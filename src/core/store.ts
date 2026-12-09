@@ -1,14 +1,19 @@
 /**
- * State store. Production should use a shared store (e.g. Upstash Redis); this file-backed store implements the
- * same small interface for local dev and the CLI. Single orchestrator process only.
+ * archil.run's records, on the KV store (an Archil disk of our own in production, a local file in dev). See kv.ts.
+ *
+ * Keys:
+ *   repo:<key>   RepoMeta (description, cached HEAD, visit times)     repos      set of repo keys
+ *   rdisk:<key>  ServerlessRepo (the repo's Archil disk + manifest)
+ *   tour:<key>   Tour
+ *   disk:<id>    OwnedDisk: every Archil disk we created              disks:live set of not-yet-deleted disk IDs
+ *   sess:<id>    SessionRecord (stats)                                sess:recent list of recent session IDs
+ *   live:<id>    LiveState (a session in progress)                    live       set of live session IDs
+ *   ctr:<name>   counters with expiry
+ * Separate keys per writer, so a warm-up, a tour build and a visit never overwrite each other's fields.
  */
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { config } from "./config.js";
-import type { Manifest } from "./manifest.js";
-import type { Tour } from "./tour.js";
-
-export type RepoStatus = "warming" | "ready" | "failed";
+import { kv } from "./kv";
+import type { Manifest } from "./manifest";
+import type { Tour } from "./tour";
 
 export interface RepoRecord {
   key: string; // "owner/repo", lowercased
@@ -19,12 +24,10 @@ export interface RepoRecord {
   description?: string | null;
   /** Guided steps for this repo (regenerated when the manifest changes). */
   tour?: Tour;
-  /** The repo's named Archil disk. Both modes run on it: serverless (a VM per command) and full machine (a sandbox). */
+  /** The repo's named Archil disk. */
   serverless?: ServerlessRepo;
 }
-
-/** Fields from the retired golden/fork design, stripped from stored records at startup. */
-const LEGACY_REPO_FIELDS = ["status", "goldenSandboxId", "goldenName", "checkpoint", "sha", "manifest", "error", "warmupStartedAt", "readyAt", "refreshing", "retiredGoldens"];
+type RepoMeta = Omit<RepoRecord, "tour" | "serverless">;
 
 export interface ServerlessRepo {
   status: "warming" | "ready" | "failed";
@@ -44,26 +47,15 @@ export interface ServerlessRepo {
   retiredDisks?: string[];
 }
 
-/** "golden" and "refresh" only appear on records from the retired fork design (all deleted). */
-export type OwnedRole = "golden" | "session" | "refresh";
-export interface OwnedSandbox {
-  id: string;
-  name: string;
-  role: OwnedRole;
-  repo: string;
-  /** Legacy (fork design): the golden a fork came from. */
-  parentId?: string;
-  createdAt: string;
-  deletedAt?: string;
-}
-
-export type OwnedDiskRole = "repo-disk" | "scratch" | "probe";
-/** An Archil disk archil.run created. Same rule as sandboxes: only disks recorded here may be deleted. */
+export type OwnedDiskRole = "repo-disk" | "scratch" | "probe" | "state";
+/** An Archil disk archil.run created. Only disks recorded here may ever be deleted. */
 export interface OwnedDisk {
   id: string;
   name: string;
   role: OwnedDiskRole;
   repo: string;
+  /** Scratch disks: the session that owns it. */
+  session?: string;
   createdAt: string;
   deletedAt?: string;
 }
@@ -72,6 +64,7 @@ export interface SessionRecord {
   id: string;
   repo: string;
   user?: string;
+  /** Legacy records: serverless sessions stored their scratch disk ID here, machine sessions a sandbox ID. */
   sandboxId?: string;
   startedAt: string;
   /** True if this session had to wait for a warm-up. */
@@ -83,149 +76,125 @@ export interface SessionRecord {
   endReason?: string;
   commands: number;
   filesChanged?: number;
-  /** Absent on records from before modes were tracked; sessions with a sandboxId were machine mode. */
+  /** Absent on old records; "machine" sessions are from the retired full-machine mode. */
   mode?: "serverless" | "machine";
-  /** Serverless only: time from exec call to VM started, per command (first 50). */
+  /** Time from exec call to VM started, per command (first 50). */
   vmStartMs?: number[];
 }
 
-interface State {
-  repos: Record<string, RepoRecord>;
-  owned: Record<string, OwnedSandbox>;
-  ownedDisks?: Record<string, OwnedDisk>;
-  sessions: Record<string, SessionRecord>;
-  counters: Record<string, { n: number; exp: number }>;
-  /** Small settings we compute once (e.g. the sandbox image's digest reference). */
-  kv?: Record<string, string>;
+/** A serverless session in progress. Every request on the session reads and writes this. */
+export interface LiveState {
+  id: string;
+  repo: string; // repo key
+  owner: string;
+  name: string;
+  user: string;
+  startedAt: number;
+  lastActiveAt: number;
+  cwd: string;
+  /** VM counter (commands, diffs, log peeks). */
+  n: number;
+  commands: number;
+  vms: number;
+  vmMs: number;
+  changed: { status: string; path: string }[];
+  completed: string[];
+  repoDiskId: string;
+  repoDiskName?: string;
+  scratchDiskId?: string;
+  scratchDiskName?: string;
+  installMsSaved: number;
 }
 
-class FileStore {
-  private path: string;
-  private _state: State = { repos: {}, owned: {}, sessions: {}, counters: {} };
-  private mtimeMs = -1;
+const RECENT_SESSIONS = 2000;
 
-  constructor(dir: string) {
-    mkdirSync(dir, { recursive: true });
-    this.path = join(dir, "state.json");
-  }
-
-  /** Reload if another process (CLI, scripts) wrote the file since we last read/wrote it. */
-  private get state(): State {
-    try {
-      const m = statSync(this.path).mtimeMs;
-      if (m !== this.mtimeMs) {
-        this._state = JSON.parse(readFileSync(this.path, "utf8"));
-        this.mtimeMs = m;
-      }
-    } catch {
-      /* no file yet */
+export const store = {
+  // ---------- repos ----------
+  async getRepo(key: string): Promise<RepoRecord | undefined> {
+    const [meta, disk, tour] = await kv().mget<unknown>([`repo:${key}`, `rdisk:${key}`, `tour:${key}`]);
+    if (!meta && !disk && !tour) return undefined;
+    return { ...((meta as RepoMeta) ?? { key }), key, serverless: (disk as ServerlessRepo) ?? undefined, tour: (tour as Tour) ?? undefined };
+  },
+  async listRepos(): Promise<RepoRecord[]> {
+    const keys = await kv().smembers("repos");
+    const out: RepoRecord[] = [];
+    for (let i = 0; i < keys.length; i += 50) {
+      const chunk = keys.slice(i, i + 50);
+      const vals = await kv().mget<unknown>(chunk.flatMap((k) => [`repo:${k}`, `rdisk:${k}`, `tour:${k}`]));
+      chunk.forEach((k, j) => {
+        const [meta, disk, tour] = vals.slice(j * 3, j * 3 + 3);
+        out.push({ ...((meta as RepoMeta) ?? { key: k }), key: k, serverless: (disk as ServerlessRepo) ?? undefined, tour: (tour as Tour) ?? undefined });
+      });
     }
-    return this._state;
-  }
+    return out;
+  },
+  /** Patch the repo's own fields (not its disk or tour). */
+  async patchRepo(key: string, patch: Partial<RepoMeta>): Promise<void> {
+    const cur = (await kv().get<RepoMeta>(`repo:${key}`)) ?? { key };
+    await Promise.all([kv().set(`repo:${key}`, { ...cur, ...patch, key }), kv().sadd("repos", key)]);
+  },
+  getRepoDisk: (key: string) => kv().get<ServerlessRepo>(`rdisk:${key}`).then((v) => v ?? undefined),
+  async putRepoDisk(key: string, d: ServerlessRepo): Promise<void> {
+    await Promise.all([kv().set(`rdisk:${key}`, d), kv().sadd("repos", key)]);
+  },
+  async patchRepoDisk(key: string, patch: Partial<ServerlessRepo>): Promise<ServerlessRepo> {
+    const next = { ...((await store.getRepoDisk(key)) ?? { status: "warming" as const }), ...patch };
+    await store.putRepoDisk(key, next);
+    return next;
+  },
+  putTour: (key: string, t: Tour) => kv().set(`tour:${key}`, t).then(() => undefined),
 
-  private flush() {
-    const tmp = this.path + ".tmp";
-    writeFileSync(tmp, JSON.stringify(this._state, null, 2));
-    renameSync(tmp, this.path);
-    this.mtimeMs = statSync(this.path).mtimeMs;
-  }
+  // ---------- owned disks (the ownership records) ----------
+  async addOwnedDisk(d: OwnedDisk): Promise<void> {
+    await Promise.all([kv().set(`disk:${d.id}`, d), kv().sadd("disks:live", d.id)]);
+  },
+  getOwnedDisk: (id: string) => kv().get<OwnedDisk>(`disk:${id}`).then((v) => v ?? undefined),
+  async markDiskDeleted(id: string): Promise<void> {
+    const d = await store.getOwnedDisk(id);
+    await Promise.all([d ? kv().set(`disk:${id}`, { ...d, deletedAt: new Date().toISOString() }) : null, kv().srem("disks:live", id)]);
+  },
+  async liveOwnedDisks(): Promise<OwnedDisk[]> {
+    const ids = await kv().smembers("disks:live");
+    return (await kv().mget<OwnedDisk>(ids.map((i) => `disk:${i}`))).filter((d): d is OwnedDisk => !!d && !d.deletedAt);
+  },
 
-  getRepo(key: string): RepoRecord | undefined {
-    return this.state.repos[key];
-  }
-  putRepo(r: RepoRecord) {
-    this.state.repos[r.key] = r;
-    this.flush();
-  }
-  patchRepo(key: string, patch: Partial<RepoRecord>): RepoRecord {
-    const r = { ...(this.state.repos[key] ?? { key }), ...patch };
-    this.state.repos[key] = r;
-    this.flush();
-    return r;
-  }
-  /** Drop golden/fork-era fields from stored repo records. Returns how many records changed. */
-  stripLegacyRepoFields(): number {
-    let n = 0;
-    for (const r of Object.values(this.state.repos) as unknown as Record<string, unknown>[]) {
-      const had = LEGACY_REPO_FIELDS.filter((f) => f in r);
-      for (const f of had) delete r[f];
-      if (had.length) n++;
-    }
-    if (n) this.flush();
-    return n;
-  }
-  listRepos(): RepoRecord[] {
-    return Object.values(this.state.repos);
-  }
+  // ---------- sessions (stats) ----------
+  /** Record a new session (once). */
+  async addSession(s: SessionRecord): Promise<void> {
+    await Promise.all([kv().set(`sess:${s.id}`, s), kv().rpush("sess:recent", s.id, Math.random() < 0.05 ? RECENT_SESSIONS : undefined)]);
+  },
+  putSession: (s: SessionRecord) => kv().set(`sess:${s.id}`, s).then(() => undefined),
+  getSession: (id: string) => kv().get<SessionRecord>(`sess:${id}`).then((v) => v ?? undefined),
+  async patchSession(id: string, patch: Partial<SessionRecord>): Promise<void> {
+    const cur = await store.getSession(id);
+    if (cur) await kv().set(`sess:${id}`, { ...cur, ...patch });
+  },
+  async listSessions(): Promise<SessionRecord[]> {
+    const ids = await kv().lrange<string>("sess:recent", 0, -1);
+    const out: SessionRecord[] = [];
+    for (let i = 0; i < ids.length; i += 100) out.push(...(await kv().mget<SessionRecord>(ids.slice(i, i + 100).map((x) => `sess:${x}`))).filter((s): s is SessionRecord => !!s));
+    return out;
+  },
 
-  addOwned(o: OwnedSandbox) {
-    this.state.owned[o.id] = o;
-    this.flush();
-  }
-  getOwned(id: string): OwnedSandbox | undefined {
-    return this.state.owned[id];
-  }
-  markDeleted(id: string) {
-    const o = this.state.owned[id];
-    if (o) {
-      o.deletedAt = new Date().toISOString();
-      this.flush();
-    }
-  }
-  liveOwned(): OwnedSandbox[] {
-    return Object.values(this.state.owned).filter((o) => !o.deletedAt);
-  }
+  // ---------- live sessions ----------
+  async putLive(s: LiveState, isNew = false): Promise<void> {
+    await Promise.all([kv().set(`live:${s.id}`, s, { exSec: 6 * 3600 }), isNew ? kv().sadd("live", s.id) : null]);
+  },
+  getLive: (id: string) => kv().get<LiveState>(`live:${id}`).then((v) => v ?? undefined),
+  async dropLive(id: string): Promise<void> {
+    await Promise.all([kv().del(`live:${id}`), kv().srem("live", id)]);
+  },
+  liveIds: () => kv().smembers("live"),
+  async listLive(): Promise<LiveState[]> {
+    const ids = await kv().smembers("live");
+    const vals = await kv().mget<LiveState>(ids.map((i) => `live:${i}`));
+    // A live:<id> key that expired leaves its ID in the set; drop it.
+    for (let i = 0; i < ids.length; i++) if (!vals[i]) await kv().srem("live", ids[i]);
+    return vals.filter((v): v is LiveState => !!v);
+  },
 
-  addOwnedDisk(d: OwnedDisk) {
-    (this.state.ownedDisks ??= {})[d.id] = d;
-    this.flush();
-  }
-  getOwnedDisk(id: string): OwnedDisk | undefined {
-    return this.state.ownedDisks?.[id];
-  }
-  markDiskDeleted(id: string) {
-    const d = this.state.ownedDisks?.[id];
-    if (d) {
-      d.deletedAt = new Date().toISOString();
-      this.flush();
-    }
-  }
-  liveOwnedDisks(): OwnedDisk[] {
-    return Object.values(this.state.ownedDisks ?? {}).filter((d) => !d.deletedAt);
-  }
-
-  putSession(s: SessionRecord) {
-    this.state.sessions[s.id] = s;
-    this.flush();
-  }
-  getSession(id: string) {
-    return this.state.sessions[id];
-  }
-  listSessions(): SessionRecord[] {
-    return Object.values(this.state.sessions);
-  }
-
-  /** Increment a counter that expires at `exp` (ms epoch). Returns the new value. */
-  incr(key: string, exp: number): number {
-    const now = Date.now();
-    const c = this.state.counters[key];
-    const n = c && c.exp > now ? c.n + 1 : 1;
-    this.state.counters[key] = { n, exp };
-    this.flush();
-    return n;
-  }
-  peek(key: string): number {
-    const c = this.state.counters[key];
-    return c && c.exp > Date.now() ? c.n : 0;
-  }
-  kvGet(key: string): string | undefined {
-    return this.state.kv?.[key];
-  }
-  kvSet(key: string, value: string) {
-    (this.state.kv ??= {})[key] = value;
-    this.flush();
-  }
-}
-
-export const store = new FileStore(config.dataDir);
-export type Store = FileStore;
+  // ---------- counters, settings ----------
+  /** Increment a counter that expires at `expMs` (epoch ms). Returns the new value. */
+  incr: (key: string, expMs: number) => kv().incr(`ctr:${key}`, Math.max(1, Math.ceil((expMs - Date.now()) / 1000))),
+  peek: (key: string) => kv().count(`ctr:${key}`),
+};

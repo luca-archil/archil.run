@@ -1,5 +1,5 @@
 /**
- * Where visitors see the repo, in exec VMs and full-machine sandboxes alike: an overlay over the repo's Archil disk
+ * Where visitors see the repo, in every exec VM: an overlay over the repo's Archil disk
  * (see serverless/scripts.ts). Install paths baked into venvs point here, so it must not change.
  */
 export const REPO_DIR = "/workspace/repo";
@@ -123,39 +123,7 @@ export function installPlan(stack: Stack, files: Set<string>): InstallPlan {
   }
 }
 
-/**
- * Shell rc for session shells. PROMPT_COMMAND emits an OSC 777 marker before every prompt:
- *   ESC ] 777 ; archilrun ; <exit> ; <history#> ; <base64 cwd> ; <base64 last command> BEL
- * The orchestrator strips these, so the browser never sees them. The command text is
- * used in memory to tick off tour steps and is never stored.
- */
-export function bashrc(env: Record<string, string>): string {
-  const exports = Object.entries(env)
-    .map(([k, v]) => `export ${k}="${v.replace(/"/g, '\\"')}"`)
-    .join("\n");
-  return `# archil.run session shell
-[ -f /etc/bash.bashrc ] && . /etc/bash.bashrc
-export TERM=xterm-256color
-export HISTCONTROL=
-export HISTFILE=/dev/null
-${exports}
-PS1='\\[\\e[38;5;245m\\]archil.run\\[\\e[0m\\] \\[\\e[1;36m\\]\\W\\[\\e[0m\\] \\$ '
-alias ls='ls --color=auto'
-__archilrun_prompt() {
-  local ec=$?
-  local h n c
-  h=$(history 1)
-  n=$(printf '%s' "$h" | awk '{print $1}')
-  c=$(printf '%s' "$h" | sed 's/^ *[0-9]* *//')
-  printf '\\033]777;archilrun;%s;%s;%s;%s\\007' "$ec" "\${n:-0}" "$(printf '%s' "$PWD" | base64 -w0)" "$(printf '%s' "$c" | head -c 2000 | base64 -w0)"
-  return $ec
-}
-PROMPT_COMMAND=__archilrun_prompt
-cd ${REPO_DIR} 2>/dev/null || true
-`;
-}
-
-/** Suggested commands from package.json scripts / python layout. Runs on the orchestrator from file contents. */
+/** Suggested commands from package.json scripts / python layout. Computed server-side from file contents. */
 export function suggestCommands(stack: Stack, pkgJson: string | null, files: Set<string>): string[] {
   const out: string[] = [];
   if (stack.startsWith("node") && pkgJson) {

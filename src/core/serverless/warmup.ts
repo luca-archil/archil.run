@@ -4,13 +4,14 @@
  *
  *   check → disk (create ar-repo-…, recorded as ours) → clone (exec) → detect → install (exec) → ready
  */
-import { archil, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil.js";
-import { config } from "../config.js";
-import { getHeadSha, getRepoMeta, UserFacingError, type RepoRef } from "../github.js";
-import { detectStack, installPlan, packageCountCmd, suggestCommands, type Manifest } from "../manifest.js";
-import { egressPolicy } from "../network.js";
-import { store, type RepoRecord, type ServerlessRepo } from "../store.js";
-import { cloneScript, installScript, META_SUBDIR, REPO_SUBDIR, VISITOR_UID, VM_REPO, WORKDIR } from "./scripts.js";
+import { archil, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil";
+import { config, killSwitchOn } from "../config";
+import { getHeadSha, getRepoMeta, UserFacingError, type RepoRef } from "../github";
+import { detectStack, installPlan, packageCountCmd, suggestCommands, type Manifest } from "../manifest";
+import { egressPolicy } from "../network";
+import { kv } from "../kv";
+import { store, type RepoRecord, type ServerlessRepo } from "../store";
+import { cloneScript, installScript, META_SUBDIR, REPO_SUBDIR, VISITOR_UID, VM_REPO, WORKDIR } from "./scripts";
 
 export type DiskWarmStep = "check" | "disk" | "clone" | "detect" | "install" | "ready";
 export interface DiskWarmupStep {
@@ -22,39 +23,63 @@ export interface DiskWarmupStep {
 
 /** Exec install budget: a single exec is capped at 5 minutes by Archil. */
 const INSTALL_TIMEOUT_SEC = Math.min(config.installTimeoutSec, 270);
+/** Longest a warm-up can take (clone + detect + install + margins); the lock expires after it. */
+const WARM_LOCK_SEC = 900;
 
-interface Warming {
-  promise: Promise<ServerlessRepo>;
-  steps: DiskWarmupStep[];
-  listeners: Set<(s: DiskWarmupStep) => void>;
+const lockKey = (key: string) => `warm:${key}`;
+const stepsKey = (key: string) => `warmsteps:${key}`;
+
+/** Is a warm-up of this repo running (in any function instance)? */
+export async function isDiskWarming(key: string) {
+  return !!(await kv().get(lockKey(key)));
 }
-const inflight = new Map<string, Warming>();
 
-export function isDiskWarming(key: string) {
-  return inflight.has(key);
-}
-
-/** Start (or join) a disk warm-up. Resolves with the ready serverless record. */
-export function warmupDisk(ref: RepoRef, opts: { gallery?: boolean; force?: boolean; onStep?: (s: DiskWarmupStep) => void } = {}): Promise<ServerlessRepo> {
-  const existing = inflight.get(ref.key);
-  if (existing) {
-    if (opts.onStep) {
-      for (const s of existing.steps) opts.onStep(s);
-      existing.listeners.add(opts.onStep);
+/**
+ * Start (or join) a disk warm-up. Resolves with the ready record. One warm-up per repo at a time across all instances
+ * (a KV lock); a visitor who arrives while another warm-up runs follows its steps from KV until it finishes.
+ */
+export async function warmupDisk(ref: RepoRef, opts: { gallery?: boolean; onStep?: (s: DiskWarmupStep) => void } = {}): Promise<ServerlessRepo> {
+  const token = Math.random().toString(36).slice(2);
+  if (await kv().set(lockKey(ref.key), token, { exSec: WARM_LOCK_SEC, nx: true })) {
+    await kv().del(stepsKey(ref.key));
+    const steps: DiskWarmupStep[] = [];
+    const report = (s: DiskWarmupStep) => {
+      const i = steps.findIndex((x) => x.step === s.step);
+      if (i >= 0) steps[i] = s;
+      else steps.push(s);
+      opts.onStep?.(s);
+      void kv().set(stepsKey(ref.key), steps, { exSec: WARM_LOCK_SEC }).catch(() => {});
+    };
+    try {
+      return await run(ref, report, !!opts.gallery);
+    } finally {
+      if ((await kv().get(lockKey(ref.key))) === token) await kv().del(lockKey(ref.key));
     }
-    return existing.promise;
   }
-  const w: Warming = { steps: [], listeners: new Set(), promise: undefined as unknown as Promise<ServerlessRepo> };
-  if (opts.onStep) w.listeners.add(opts.onStep);
-  const report = (s: DiskWarmupStep) => {
-    const i = w.steps.findIndex((x) => x.step === s.step);
-    if (i >= 0) w.steps[i] = s;
-    else w.steps.push(s);
-    for (const l of w.listeners) l(s);
-  };
-  w.promise = run(ref, report, !!opts.gallery).finally(() => inflight.delete(ref.key));
-  inflight.set(ref.key, w);
-  return w.promise;
+  return follow(ref, opts.onStep);
+}
+
+/** Wait for someone else's warm-up, replaying its steps. */
+async function follow(ref: RepoRef, onStep?: (s: DiskWarmupStep) => void): Promise<ServerlessRepo> {
+  const seen = new Map<string, string>();
+  const deadline = Date.now() + WARM_LOCK_SEC * 1000;
+  while (Date.now() < deadline) {
+    const steps = (await kv().get<DiskWarmupStep[]>(stepsKey(ref.key))) ?? [];
+    for (const s of steps) {
+      const sig = `${s.status}:${s.ms ?? ""}`;
+      if (seen.get(s.step) !== sig) {
+        seen.set(s.step, sig);
+        onStep?.(s);
+      }
+    }
+    if (!(await isDiskWarming(ref.key))) {
+      const d = await store.getRepoDisk(ref.key);
+      if (d?.status === "ready" && d.diskId) return d;
+      throw new UserFacingError(d?.error ?? "Setting up this repo failed. Try again.");
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  throw new UserFacingError("Setting up this repo is taking too long. Try again in a few minutes.");
 }
 
 async function step<T>(report: (s: DiskWarmupStep) => void, name: DiskWarmStep, fn: () => Promise<T>, detail?: (r: T) => string): Promise<T> {
@@ -80,31 +105,26 @@ const lines = (s: string, tag: string) => s.split("\n").filter((l) => l.startsWi
 
 async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: boolean): Promise<ServerlessRepo> {
   const t0 = performance.now();
-  const prev = store.getRepo(ref.key)?.serverless;
+  const prev = await store.getRepoDisk(ref.key);
   const replacing = prev?.status === "ready" ? prev.diskId : undefined;
   let diskId: string | undefined;
-  const patch = (p: Partial<ServerlessRepo>) => {
-    const cur = store.getRepo(ref.key)?.serverless ?? { status: "warming" as const };
-    const next = { ...cur, ...p };
-    store.patchRepo(ref.key, { serverless: next });
-    return next;
-  };
-  if (!replacing) patch({ status: "warming", error: undefined });
+  const patch = (p: Partial<ServerlessRepo>) => store.patchRepoDisk(ref.key, p);
+  if (!replacing) await patch({ status: "warming", error: undefined });
 
   try {
     const { meta, sha } = await step(report, "check", async () => {
-      if (config.killSwitch) throw new UserFacingError("archil.run is paused right now. Try again later.");
+      if (await killSwitchOn()) throw new UserFacingError("archil.run is paused right now. Try again later.");
       const meta = await getRepoMeta(ref);
       if (meta.private) throw new UserFacingError("Only public repos are supported.");
       if (meta.sizeKb > config.repoMaxKb) throw new UserFacingError(`This repo is ${(meta.sizeKb / 1024 / 1024).toFixed(1)} GB; the limit is ${(config.repoMaxKb / 1024 / 1024).toFixed(0)} GB.`);
-      if (!gallery && store.peek(`warmups:${dayKey()}`) >= config.warmupsPerDay) {
+      if (!gallery && (await store.peek(`warmups:${dayKey()}`)) >= config.warmupsPerDay) {
         throw new UserFacingError("We've hit today's limit for warming up new repos. Try a gallery repo, or come back tomorrow.");
       }
       return { meta, sha: await getHeadSha(ref, meta.defaultBranch) };
     }, (r) => `${r.meta.fullName}@${r.sha.slice(0, 7)}, ${(r.meta.sizeKb / 1024).toFixed(1)} MB`);
-    if (!gallery) store.incr(`warmups:${dayKey()}`, endOfDay());
+    if (!gallery) await store.incr(`warmups:${dayKey()}`, endOfDay());
 
-    const disk = await step(report, "disk", () => createOwnedDisk("repo-disk", ref.key, diskName("repo", ref.key), VISITOR_UID), (d) => d.name);
+    const disk = await step(report, "disk", () => createOwnedDisk("repo-disk", ref.key, diskName("repo", ref.key), { rootUid: VISITOR_UID }), (d) => d.name);
     diskId = disk.id;
 
     // Exclusive mount (queueMs acquires the root delegation): on a plain shared-mode mount, renames fail with
@@ -213,7 +233,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         suggestedCommands: suggestCommands(stack, pkgJson, files),
         createdAt: new Date().toISOString(),
       };
-      const next = patch({
+      const next = await patch({
         status: "ready",
         diskId: disk.id,
         diskName: disk.name,
@@ -226,13 +246,13 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         error: undefined,
         retiredDisks: replacing ? [...(prev?.retiredDisks ?? []), replacing] : prev?.retiredDisks,
       });
-      if (!store.getRepo(ref.key)?.description) store.patchRepo(ref.key, { description: meta.description });
+      if (!(await store.getRepo(ref.key))?.description) await store.patchRepo(ref.key, { description: meta.description });
       return next;
     }, (r) => r.diskName ?? "");
     return record;
   } catch (e) {
     const msg = e instanceof UserFacingError ? e.message : `Warm-up failed: ${(e as Error).message}`;
-    if (!replacing) patch({ status: "failed", error: msg });
+    if (!replacing) await patch({ status: "failed", error: msg });
     if (diskId) await destroyOwnedDisk(diskId).catch((err) => console.error("repo disk cleanup failed:", (err as Error).message));
     throw e instanceof UserFacingError ? e : new Error(msg);
   }
@@ -241,7 +261,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
 /** Delete disks retired by re-warms once no live session mounts them. Only disks we recorded. */
 export async function gcRetiredDisks(inUse: Set<string>): Promise<number> {
   let n = 0;
-  for (const r of store.listRepos()) {
+  for (const r of await store.listRepos()) {
     const s = r.serverless;
     if (!s?.retiredDisks?.length) continue;
     const keep: string[] = [];
@@ -258,7 +278,9 @@ export async function gcRetiredDisks(inUse: Set<string>): Promise<number> {
         keep.push(id);
       }
     }
-    store.patchRepo(r.key, { serverless: { ...s, retiredDisks: keep } });
+    // Re-read: a warm-up may have retired another disk meanwhile.
+    const cur = await store.getRepoDisk(r.key);
+    if (cur) await store.putRepoDisk(r.key, { ...cur, retiredDisks: [...keep, ...(cur.retiredDisks ?? []).filter((id) => !s.retiredDisks!.includes(id))] });
   }
   return n;
 }
