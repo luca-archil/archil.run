@@ -10,3 +10,6 @@ dist/
 .data/
 *.tsbuildinfo
 sweep*.json
+
+# Internal working notes (kept local)
+NOTES.md

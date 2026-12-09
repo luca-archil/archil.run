@@ -15,7 +15,7 @@ interface Row {
   note?: string;
 }
 
-/** A live median when we have samples, else the benchmark from NOTES.md (labelled as such). */
+/** A live median when we have samples, else our earlier benchmark (labelled as such). */
 function live(ms: number | null, n: number, bench: string) {
   if (ms != null && n > 0)
     return (

@@ -1,8 +1,8 @@
 /**
- * M0 smoke test (fork architecture, see NOTES.md):
+ * M0 smoke test (original fork-per-visitor architecture):
  *   golden sandbox: clone + install a small Node repo onto its root disk → stop (checkpoint)
  *   fork twice → write a file in fork A → confirm fork B and a later fork C (= base state) don't see it.
- * Prints timings as JSON lines; paste the summary into NOTES.md.
+ * Prints timings as JSON lines.
  *
  * Usage: npm run m0 -- [owner/repo] [--keep]
  */

@@ -1,5 +1,5 @@
 {
-  "_comment": "Candidates only. Luca picks the final list (SPEC §11). `npm run gallery:check` warms each one and runs its test command; only verified repos should be approved.",
+  "_comment": "Curated repos shown first on the home page. `npm run gallery:check` warms each one and runs its test command.",
   "repos": [
     { "repo": "expressjs/cors", "stack": "node", "test": "npm test", "approved": false },
     { "repo": "expressjs/body-parser", "stack": "node", "test": "npm test", "approved": false },

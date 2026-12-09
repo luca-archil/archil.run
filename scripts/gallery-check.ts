@@ -1,6 +1,6 @@
 /**
  * M4: pre-warm every gallery repo through the orchestrator, then open a session on each and run its
- * test command. Prints a table for NOTES.md. Talks to the orchestrator over HTTP/WS only (it owns the state).
+ * test command. Prints a results table. Talks to the orchestrator over HTTP/WS only (it owns the state).
  * Usage: npm run gallery:check [-- owner/repo ...]
  */
 import "dotenv/config";

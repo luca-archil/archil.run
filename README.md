@@ -1,7 +1,6 @@
 # archil.run
 
 Paste a public GitHub repo, get a live terminal in ~1.5 s with the code cloned and dependencies installed.
-See `NOTES.md` for architecture decisions, measured timings, and open questions.
 
 ## How it works
 
@@ -63,5 +62,5 @@ src/core/      archil.ts (client + ownership guard), warmup.ts, session.ts, refr
 src/server/    orchestrator HTTP + WebSocket, limits/queue, views, session tokens
 src/cli/       M1 session CLI
 web/           Next.js app (home, /gh/<owner>/<repo>, /stats, /admin)
-data/          gallery.json (candidates; Luca approves the final list)
+data/          gallery.json (curated repos shown on the home page)
 ```

@@ -1,7 +1,7 @@
 /**
  * Archil client + the OWNERSHIP GUARD.
  *
- * SAFETY RULE (see NOTES.md): the Archil workspace is shared with other people's agents. Code in this
+ * SAFETY RULE: the Archil workspace is shared with other people's agents. Code in this
  * project may only stop/pause/delete/modify sandboxes it created itself. Every mutating call on an
  * existing sandbox goes through `owned()`, which requires:
  *   1. the sandbox ID was recorded in our store at creation time (never discovered by listing),
