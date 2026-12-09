@@ -51,7 +51,7 @@ export function MissionPanel({ tour, description, completed, canRun, preview, re
             </span>
           )}
         </div>
-        <p className="mt-2 text-sm leading-relaxed text-slate-300">{tour?.summary ?? description ?? "Loading what this repo does…"}</p>
+        <p className="mt-2 text-sm leading-relaxed text-stone-300">{tour?.summary ?? description ?? "Loading what this repo does…"}</p>
 
         {tour && (
           <div className="mt-4">
@@ -99,7 +99,7 @@ export function MissionPanel({ tour, description, completed, canRun, preview, re
           );
         })}
         {tour && doneCount === total && total > 0 && (
-          <li className="rounded-lg border border-run/30 bg-run-soft p-4 text-sm text-slate-200">
+          <li className="rounded-lg border border-run/30 bg-run-soft p-4 text-sm text-stone-200">
             <p className="font-medium text-fg">You test-drove it.</p>
             <p className="mt-1 text-dim">Keep exploring in the terminal. When you leave, your changes are deleted; the repo disk stays ready for the next person.</p>
           </li>
@@ -155,7 +155,7 @@ function StepCard({
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h3 className={`text-sm font-medium ${done ? "text-dim" : expanded ? "text-fg" : "text-slate-300"}`}>
+            <h3 className={`text-sm font-medium ${done ? "text-dim" : expanded ? "text-fg" : "text-stone-300"}`}>
               <span className="sr-only">{done ? (done.skipped ? "Skipped: " : "Done: ") : current ? "Current step: " : ""}</span>
               {step.title}
             </h3>
@@ -187,7 +187,7 @@ function StepCard({
           )}
 
           {done && !done.skipped && step.reveal && (
-            <p className="mt-1.5 border-l-2 border-disk/60 pl-2.5 text-[12.5px] leading-relaxed text-slate-300">{fill(step.reveal, revealValues)}</p>
+            <p className="mt-1.5 border-l-2 border-disk/60 pl-2.5 text-[12.5px] leading-relaxed text-stone-300">{fill(step.reveal, revealValues)}</p>
           )}
         </div>
       </div>
@@ -199,7 +199,7 @@ function CommandChip({ command, canRun, onRun }: { command: string; canRun: bool
   const [copied, setCopied] = useState(false);
   return (
     <div className="mt-2.5 flex items-stretch overflow-hidden rounded-md border border-line bg-ink">
-      <code className="thin-scroll min-w-0 flex-1 overflow-x-auto whitespace-nowrap px-3 py-2 font-mono text-xs text-slate-200">
+      <code className="thin-scroll min-w-0 flex-1 overflow-x-auto whitespace-nowrap px-3 py-2 font-mono text-xs text-stone-200">
         <span className="select-none text-run">$ </span>
         {command}
       </code>

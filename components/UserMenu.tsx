@@ -6,7 +6,7 @@ export async function UserMenu() {
   return (
     <div className="flex items-center gap-4 text-xs">
       {isAdmin(v) && (
-        <Link href="/admin" className="text-zinc-400 hover:text-white">
+        <Link href="/admin" className="text-stone-400 hover:text-white">
           Admin
         </Link>
       )}
@@ -19,8 +19,8 @@ export async function UserMenu() {
             await signOut();
           }}
         >
-          <span className="text-zinc-400">@{v.login}</span>{" "}
-          <button className="text-zinc-500 hover:text-white">Sign out</button>
+          <span className="text-stone-400">@{v.login}</span>{" "}
+          <button className="text-stone-500 hover:text-white">Sign out</button>
         </form>
       ) : (
         <form
@@ -29,7 +29,7 @@ export async function UserMenu() {
             await signIn("github");
           }}
         >
-          <button className="rounded bg-white px-3 py-1 font-medium text-black hover:bg-zinc-200">Sign in with GitHub</button>
+          <button className="rounded bg-white px-3 py-1 font-medium text-black hover:bg-stone-200">Sign in with GitHub</button>
         </form>
       )}
     </div>

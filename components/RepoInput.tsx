@@ -20,7 +20,7 @@ export function RepoInput() {
       className="w-full max-w-2xl"
     >
       <div className="flex overflow-hidden rounded-lg border border-white/15 bg-black/40 focus-within:border-run/60">
-        <span className="hidden items-center pl-4 font-mono text-sm text-zinc-500 sm:flex">github.com/</span>
+        <span className="hidden items-center pl-4 font-mono text-sm text-stone-500 sm:flex">github.com/</span>
         <input
           autoFocus
           value={value}
@@ -30,7 +30,7 @@ export function RepoInput() {
           }}
           placeholder="owner/repo"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent px-3 py-4 font-mono text-base text-white outline-none placeholder:text-zinc-600 sm:pl-0.5"
+          className="min-w-0 flex-1 bg-transparent px-3 py-4 font-mono text-base text-white outline-none placeholder:text-stone-600 sm:pl-0.5"
         />
         <button className="bg-run px-6 font-medium text-black hover:bg-green-400 cursor-pointer transition-colors">Run</button>
       </div>

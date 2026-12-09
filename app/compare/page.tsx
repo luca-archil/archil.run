@@ -143,8 +143,8 @@ export default function ComparePage() {
     <main className="mx-auto max-w-5xl px-5 py-14">
       <h1 className="text-3xl font-semibold tracking-tight text-fg">Why serverless?</h1>
       <p className="mt-3 max-w-2xl text-dim">
-        archil.run runs every command in a fresh VM with the repo&apos;s Archil disk attached: <strong className="font-medium text-slate-200">serverless</strong>.
-        The alternative is a <strong className="font-medium text-slate-200">long-running sandbox</strong> per visitor with the same disk mounted. archil.run ran both
+        archil.run runs every command in a fresh VM with the repo&apos;s Archil disk attached: <strong className="font-medium text-stone-200">serverless</strong>.
+        The alternative is a <strong className="font-medium text-stone-200">long-running sandbox</strong> per visitor with the same disk mounted. archil.run ran both
         before settling on serverless; here is how they compare. Numbers marked &ldquo;median&rdquo; come from real sessions; the rest are our benchmarks.
       </p>
       <Suspense fallback={<div className="mt-10 h-96 animate-pulse rounded-lg bg-card/40" />}>
@@ -196,7 +196,7 @@ async function Table() {
         <tbody>
           {rows(c).map((r) => (
             <tr key={r.label} className="border-b border-line/60 align-top last:border-0">
-              <th scope="row" className="px-4 py-3.5 font-medium text-slate-200">
+              <th scope="row" className="px-4 py-3.5 font-medium text-stone-200">
                 {r.label}
                 {r.note && <span className="mt-1 block text-[12px] font-normal leading-snug text-faint">{r.note}</span>}
               </th>
@@ -213,7 +213,7 @@ async function Table() {
 
 function Cell({ winner, children }: { winner: boolean; children: React.ReactNode }) {
   return (
-    <td className={`px-4 py-3.5 leading-snug ${winner ? "bg-run-soft text-slate-200" : "text-dim"}`}>
+    <td className={`px-4 py-3.5 leading-snug ${winner ? "bg-run-soft text-stone-200" : "text-dim"}`}>
       {children}
       {winner && <span className="sr-only"> (better)</span>}
     </td>

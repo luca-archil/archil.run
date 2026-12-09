@@ -1,24 +1,28 @@
 @import "tailwindcss";
 
-/* archil.run design tokens (ui-ux-pro-max: dark developer tool, slate + run-green, JetBrains Mono for code). */
+/* archil.run design tokens: Archil's warm near-black and cream (archil.com), run-green for "ready"/success,
+   Archil coral for the disk and brand moments, JetBrains Mono for code. */
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-jetbrains-mono);
 }
 @theme {
-  --color-ink: #0b1120; /* terminal well */
-  --color-bg: #0f172a;
-  --color-card: #1b2336;
-  --color-muted: #272f42;
-  --color-line: #334155;
-  --color-line-strong: #475569;
-  --color-fg: #f8fafc;
-  --color-dim: #94a3b8;
-  --color-faint: #64748b;
+  --color-ink: #100e0d; /* terminal well */
+  --color-bg: #161514;
+  --color-card: #1f1b1a;
+  --color-muted: #2a2523;
+  --color-line: #38312e;
+  --color-line-strong: #4d4542;
+  --color-fg: #fff4ef;
+  --color-dim: #b5a9a4;
+  --color-faint: #857a75;
   --color-run: #22c55e;
   --color-run-soft: #22c55e1f;
-  --color-disk: #38bdf8; /* Archil disk */
-  --color-disk-soft: #38bdf81f;
+  --color-disk: #f4a59b; /* Archil disk: Archil coral */
+  --color-disk-soft: #f4a59b1f;
+  --color-archil: #e2625a;
+  --color-archil-soft: #e2625a1f;
+  --color-cream: #fff4ef;
   --color-warn: #f59e0b;
   --color-bad: #ef4444;
 

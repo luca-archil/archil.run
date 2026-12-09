@@ -17,6 +17,9 @@ export interface Manifest {
   fileCount: number;
   suggestedCommands: string[];
   createdAt: string;
+  /** Set when Claude set the repo up, e.g. "Rust (cargo)". */
+  language?: string;
+  setupBy?: "recipe" | "claude";
 }
 
 export type StepCheck = { kind: "prompt" } | { kind: "command"; match: string[]; success: boolean } | { kind: "file_changed" };

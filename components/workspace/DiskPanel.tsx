@@ -130,7 +130,7 @@ export function DiskPanel({ disk, canInspect, drawer, onDiff, onLog, onCloseDraw
           ) : (
             <>
               {filter && (
-                <button onClick={() => setFilter(null)} className="mb-2 inline-flex cursor-pointer items-center gap-1 rounded bg-muted px-2 py-1 text-xs text-slate-300 hover:text-fg">
+                <button onClick={() => setFilter(null)} className="mb-2 inline-flex cursor-pointer items-center gap-1 rounded bg-muted px-2 py-1 text-xs text-stone-300 hover:text-fg">
                   in {filter}/ <X className="size-3" aria-hidden />
                   <span className="sr-only">clear filter</span>
                 </button>
@@ -268,7 +268,7 @@ function ServerlessDiagram({ disk, canInspect, onLog }: { disk: DiskState; canIn
         <button
           onClick={onLog}
           disabled={!canInspect || !repoReady}
-          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-slate-300 transition-colors duration-150 hover:border-disk/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-stone-300 transition-colors duration-150 hover:border-disk/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
           title={canInspect ? "Read the warm-up's install log from the repo disk (in a fresh VM)" : "Start a session to read the install log"}
         >
           <ScrollText className="size-3.5 text-disk" aria-hidden />
@@ -311,7 +311,7 @@ function VmStrip({ disk }: { disk: DiskState }) {
         ))}
       </div>
       <div className="mt-2 flex items-baseline justify-between gap-2 text-[11px]">
-        <span className="text-slate-300">
+        <span className="text-stone-300">
           <span className="font-mono text-fg">{fmtNum(t.count)}</span> VM{t.count === 1 ? "" : "s"} booted ·{" "}
           <span className="font-mono">{fmtMs(t.ms)}</span> of compute
         </span>
@@ -341,11 +341,11 @@ function SharedBar({ disk }: { disk: DiskState }) {
         <div className="h-full bg-run transition-[width] duration-300" style={{ width: mine ? `max(3px, ${pct}%)` : 0 }} />
       </div>
       <div className="mt-2 flex justify-between gap-3 text-[11px]">
-        <span className="text-slate-300">
+        <span className="text-stone-300">
           <span className="mr-1 inline-block size-2 rounded-sm bg-disk/60 align-middle" aria-hidden />
           {fmtNum(Math.max(0, total - mine))} files shared (repo disk)
         </span>
-        <span className="text-slate-300">
+        <span className="text-stone-300">
           <span className="mr-1 inline-block size-2 rounded-sm bg-run align-middle" aria-hidden />
           {fmtNum(mine)} only yours
         </span>
@@ -388,7 +388,7 @@ function ChangedList({ items, canInspect, onDiff }: { items: ChangedPath[]; canI
               aria-label={`${s.label}: ${c.path}. Show diff`}
             >
               <s.Icon className={`size-3.5 shrink-0 ${s.cls.split(" ")[0]}`} aria-hidden />
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-slate-200">{c.path}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs text-stone-200">{c.path}</span>
               <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${s.cls}`}>{s.label}</span>
             </button>
           </li>
@@ -420,7 +420,7 @@ function FileMap({ tree, changedTop, active, onPick }: { tree: TreeEntry[]; chan
           >
             <span className="flex min-w-0 items-center gap-1">
               {e.type === "dir" ? <Folder className={`size-3 shrink-0 ${hot ? "text-run" : "text-disk/70"}`} aria-hidden /> : <FileIcon className={`size-3 shrink-0 ${hot ? "text-run" : "text-faint"}`} aria-hidden />}
-              <span className="truncate font-mono text-[11px] text-slate-200">{e.name}</span>
+              <span className="truncate font-mono text-[11px] text-stone-200">{e.name}</span>
             </span>
             <span className="font-mono text-[10px] text-faint">{fmtBytes(e.bytes)}</span>
           </button>
@@ -468,7 +468,7 @@ function Timeline({ items }: { items: TimelineItem[] }) {
               <Icon className={`size-3 ${it.bad ? "text-bad" : KIND_COLOR[it.kind]}`} aria-hidden />
             </span>
             <span className="w-12 shrink-0 font-mono text-[10px] tabular-nums text-faint">+{(it.at / 1000).toFixed(1)}s</span>
-            <span className={`min-w-0 flex-1 truncate ${it.bad ? "text-bad" : "text-slate-300"}`}>{it.label}</span>
+            <span className={`min-w-0 flex-1 truncate ${it.bad ? "text-bad" : "text-stone-300"}`}>{it.label}</span>
             {it.ms != null && <span className="shrink-0 font-mono text-[10px] text-dim">{fmtMs(it.ms)}</span>}
           </li>
         );
@@ -521,7 +521,7 @@ function DrawerView({ drawer, onClose }: { drawer: Drawer; onClose: () => void }
                       drawer.kind !== "diff" || (drawer.status === "??" && !l.startsWith("diff"))
                         ? drawer.kind === "diff"
                           ? "text-run"
-                          : "text-slate-300"
+                          : "text-stone-300"
                         : l.startsWith("+") && !l.startsWith("+++")
                           ? "bg-run/10 text-run"
                           : l.startsWith("-") && !l.startsWith("---")

@@ -32,7 +32,7 @@ async function RepoWorkspace({ params }: { params: PageProps<"/gh/[owner]/[repo]
     return <Workspace owner={owner} repo={repo} initial={view} />;
   } catch {
     return (
-      <div className="p-10 text-center text-zinc-400">
+      <div className="p-10 text-center text-stone-400">
         Couldn&apos;t load <span className="font-mono">{owner}/{repo}</span>. Check the URL, or try again in a moment.
       </div>
     );

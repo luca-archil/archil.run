@@ -418,7 +418,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         {m && (
           <span className="hidden items-center gap-1 text-xs text-faint md:inline-flex">
             <Zap className="size-3 text-run" aria-hidden />
-            {fmtNum(m.packageCount)} packages pre-installed · {fmtBytes(m.sizeBytes)}
+            {preinstalled(m)} · {fmtBytes(m.sizeBytes)}
           </span>
         )}
         <div className="ml-auto flex items-center gap-3">
@@ -426,7 +426,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
           {live && (
             <button
               onClick={() => void end("user")}
-              className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-xs text-slate-300 transition-colors duration-150 hover:border-bad/60 hover:text-fg"
+              className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-3 text-xs text-stone-300 transition-colors duration-150 hover:border-bad/60 hover:text-fg"
             >
               <Power className="size-3.5" aria-hidden />
               End session
@@ -477,7 +477,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
           {live && promptMs !== null && step?.command && (
             <div className="flex shrink-0 items-center gap-3 border-b border-line bg-card/60 px-3 py-2">
               <span className="shrink-0 text-[11px] font-medium uppercase tracking-wider text-run">Next</span>
-              <span className="hidden shrink-0 truncate text-xs text-slate-300 xl:inline">{step.title}</span>
+              <span className="hidden shrink-0 truncate text-xs text-stone-300 xl:inline">{step.title}</span>
               <code className="min-w-0 flex-1 truncate font-mono text-xs text-dim">$ {step.command}</code>
               <button
                 onClick={() => run(step.command!)}
@@ -511,7 +511,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
             {live && !coldOverlay && promptMs === null && (
               <Centered>
                 <Loader2 className="size-5 text-run motion-safe:animate-spin" aria-hidden />
-                <p className="mt-3 text-sm text-slate-300">Creating your own Archil disk…</p>
+                <p className="mt-3 text-sm text-stone-300">Creating your own Archil disk…</p>
                 <p className="mt-1 text-xs text-faint">No machine to boot: each command will get its own VM.</p>
               </Centered>
             )}
@@ -528,7 +528,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
                 {phase.signIn && (
                   <a
                     href={`/api/auth/signin?callbackUrl=${encodeURIComponent(`/gh/${owner}/${repo}`)}`}
-                    className="mt-4 rounded-md bg-fg px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-slate-200"
+                    className="mt-4 rounded-md bg-fg px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-stone-200"
                   >
                     Sign in with GitHub
                   </a>
@@ -570,7 +570,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
 
 function Timer({ ms, done }: { ms: number; done: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 font-mono text-sm tabular-nums ${done ? "text-run" : "text-slate-300"}`} aria-live={done ? "polite" : "off"}>
+    <span className={`inline-flex items-center gap-1.5 font-mono text-sm tabular-nums ${done ? "text-run" : "text-stone-300"}`} aria-live={done ? "polite" : "off"}>
       <TimerIcon className="size-3.5" aria-hidden />
       {(ms / 1000).toFixed(2)}s{done && <span className="hidden sm:inline"> to prompt</span>}
     </span>
@@ -608,7 +608,7 @@ function StartCard({ view, onStart, canStart, turnstile }: { view: RepoView; onS
         </button>
         <p className="mt-3 text-sm leading-relaxed text-dim">
           {ready && m
-            ? `On its own Archil disk with ${fmtNum(m.packageCount)} packages installed. You get a terminal in about a second.`
+            ? `On its own Archil disk: ${preinstalled(m)}. You get a terminal in about a second.`
             : status === "warming"
               ? "Someone is warming this repo up right now. You'll join in."
               : "First visit: we put the repo and its dependencies on an Archil disk once (about 15 s)."}
@@ -636,7 +636,7 @@ function WarmupList({ steps, labels }: { steps: WarmStep[]; labels: Record<strin
               <span className={`mt-1 size-3 shrink-0 rounded-full border-2 ${color}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="flex justify-between gap-4">
-                  <span className={s ? "text-slate-200" : "text-faint"}>
+                  <span className={s ? "text-stone-200" : "text-faint"}>
                     {labels[name]}
                     <span className="sr-only">: {s?.status ?? "pending"}</span>
                   </span>
@@ -661,9 +661,9 @@ function SummaryCard({ s, steps, onAgain }: { s: Summary; steps: string | null; 
           You changed {s.changedFiles} file{s.changedFiles === 1 ? "" : "s"}, ran {s.commands} command{s.commands === 1 ? "" : "s"}
           {s.installMsSaved > 0 && <>, and skipped ~{fmtMs(s.installMsSaved)} of installing</>}.
         </p>
-        {steps && <p className="mt-1 text-sm text-slate-300">Test drive: {steps} steps done.</p>}
+        {steps && <p className="mt-1 text-sm text-stone-300">Test drive: {steps} steps done.</p>}
         {s.vms != null && (
-          <p className="mt-1 text-sm text-slate-300">
+          <p className="mt-1 text-sm text-stone-300">
             {s.vms} VM{s.vms === 1 ? "" : "s"} booted, {fmtMs(s.vmMs ?? 0)} of compute, ≈ ${(s.usd ?? 0).toFixed(4)}. Nothing was running between your commands.
           </p>
         )}
@@ -680,6 +680,13 @@ function SummaryCard({ s, steps, onAgain }: { s: Summary; steps: string | null; 
       </div>
     </Centered>
   );
+}
+
+/** What's already on the repo disk: package count for Node/Python, else the language set up and built by Claude. */
+function preinstalled(m: { packageCount: number; language?: string; installOk: boolean }): string {
+  if (m.packageCount > 0) return `${fmtNum(m.packageCount)} packages pre-installed`;
+  if (m.language) return m.installOk ? `${m.language.split(" (")[0]} toolchain and build ready` : "Code only (setup didn't succeed)";
+  return "Code ready";
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

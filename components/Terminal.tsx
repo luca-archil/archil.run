@@ -72,7 +72,7 @@ export function Terminal({ sessionId, ready, repo, onEvent, onExit, onGone, onAc
         fontSize: 13,
         lineHeight: 1.2,
         scrollback: 5000,
-        theme: { background: "#0b1120", foreground: "#e2e8f0", cursor: "#22c55e", selectionBackground: "#334155" },
+        theme: { background: "#100e0d", foreground: "#f2e8e3", cursor: "#22c55e", selectionBackground: "#4d4542" },
       });
       const fit = new FitAddon();
       t.loadAddon(fit);
