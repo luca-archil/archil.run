@@ -1,9 +1,12 @@
 import "server-only";
 
-/** Verify a Cloudflare Turnstile token. Skipped (true) when no secret is configured outside production. */
+/**
+ * Verify a Cloudflare Turnstile token. Optional: with no secret configured the check is skipped, since sessions
+ * already require GitHub sign-in and are capped per user and globally. Set both keys to add the bot check.
+ */
 export async function verifyTurnstile(token: string | undefined, ip: string | null): Promise<boolean> {
   const secret = process.env.TURNSTILE_SECRET_KEY;
-  if (!secret) return process.env.NODE_ENV !== "production";
+  if (!secret) return true;
   if (!token) return false;
   const form = new URLSearchParams({ secret, response: token });
   if (ip) form.set("remoteip", ip);

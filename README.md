@@ -54,8 +54,8 @@ npm run orchestrator                 # :8787
 ```
 
 Optional: `ANTHROPIC_API_KEY` (Claude-written tours) and `GITHUB_TOKEN` (higher GitHub API rate limits; clones stay
-anonymous). Without GitHub OAuth / Turnstile keys, the web app runs in dev mode (no sign-in, no bot check). In
-production it refuses sessions until they're set.
+anonymous). Without GitHub OAuth keys, the web app runs in dev mode (no sign-in); in production it refuses sessions until they're
+set. A Cloudflare Turnstile bot check is optional: set its two keys to turn it on.
 
 The orchestrator holds WebSockets, so it needs a long-running host (a VM, Fly.io, Render, …). The web app can run on
 Vercel.

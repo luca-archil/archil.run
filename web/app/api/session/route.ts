@@ -4,7 +4,7 @@ import { internal, publicWsBase } from "@/lib/orchestrator";
 import { verifyTurnstile } from "@/lib/turnstile";
 
 /**
- * Start a session: requires sign-in and a Turnstile pass. The orchestrator enforces the kill switch,
+ * Start a session: requires sign-in, and a Turnstile pass when Turnstile is configured. The orchestrator enforces the kill switch,
  * per-user daily cap, and global concurrency (returns 429 + queue position).
  */
 export async function POST(request: Request) {
