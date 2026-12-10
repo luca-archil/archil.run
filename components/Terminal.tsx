@@ -65,10 +65,15 @@ export function Terminal({ sessionId, ready, repo, onEvent, onExit, onGone, onAc
         import("@xterm/addon-fit"),
         import("@xterm/addon-web-links"),
       ]);
+      // xterm measures glyphs itself and can't resolve CSS variables, so pass the real font names (from next/font) and
+      // wait for the font to load: measuring a fallback font gives too-wide cells and early line wraps.
+      const mono = getComputedStyle(document.documentElement).getPropertyValue("--font-jetbrains-mono").trim();
+      const fontFamily = `${mono ? `${mono}, ` : ""}ui-monospace, SFMono-Regular, Menlo, monospace`;
+      await document.fonts.load(`13px ${fontFamily}`).catch(() => {});
       if (disposed || !host.current) return;
       const t = new XTerm({
         cursorBlink: true,
-        fontFamily: "var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace",
+        fontFamily,
         fontSize: 13,
         lineHeight: 1.2,
         scrollback: 5000,
@@ -176,8 +181,8 @@ class Shell {
     if (this.ready) return;
     this.ready = true;
     this.t.write(
-      `${C.dim}Serverless shell. There is no machine here: every command you run boots a fresh Archil VM with\r\n` +
-        `${this.repo.owner}/${this.repo.name}'s disk attached (read-only) plus your own disk (read-write), then shuts it down.${C.reset}\r\n\r\n`,
+      `${C.dim}Serverless shell: every command boots a fresh microVM.\r\n` +
+        `Repo disk read-only, your own disk read-write.${C.reset}\r\n\r\n`,
     );
     this.prompt();
     this.drain();

@@ -18,6 +18,8 @@ import {
   Diamond,
   CircleAlert,
   Cpu,
+  ChevronRight,
+  FolderOpen,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtBytes, fmtMs, fmtNum } from "@/lib/format";
@@ -183,11 +185,11 @@ function ServerlessDiagram({ disk, canInspect, onLog }: { disk: DiskState; canIn
   const flowing = !!running;
   const repoSub =
     g.status === "warming" ? (g.warmStep ?? "warming up…") : g.status === "failed" ? "warm-up failed" : g.status === "cold" ? "not warmed up yet" : `${fmtBytes(g.sizeBytes ?? 0)} · ${fmtNum(g.fileCount ?? 0)} files`;
-  const scSub = sc.status === "none" ? "created when you start" : sc.status === "creating" ? "creating…" : sc.status === "deleted" ? "deleted" : `${fmtMs(sc.ms ?? 0)} to create · ${disk.changedCount} changed`;
+  const scSub = sc.status === "none" ? "created when you start" : sc.status === "creating" ? "creating…" : sc.status === "deleted" ? "deleted" : disk.changedCount ? `${fmtNum(disk.changedCount)} changed file${disk.changedCount === 1 ? "" : "s"}` : `ready in ${fmtMs(sc.ms ?? 0)}`;
 
   return (
     <div>
-      <svg viewBox="0 0 340 206" className="w-full" role="img" aria-label={`Repo disk ${g.status}, your disk ${sc.status}, ${running ? `VM ${running.n} running` : "no VM running"}. ${disk.vmTotals.count} VMs so far.`}>
+      <svg viewBox="0 0 340 206" className="mx-auto w-full max-w-[400px]" role="img" aria-label={`Repo disk ${g.status}, your disk ${sc.status}, ${running ? `VM ${running.n} running` : "no VM running"}. ${disk.vmTotals.count} VMs so far.`}>
         {/* mounts: repo disk (read-only) and your disk (read-write) into the current VM */}
         <path
           d="M85 62 C85 98, 150 96, 150 126"
@@ -264,11 +266,11 @@ function ServerlessDiagram({ disk, canInspect, onLog }: { disk: DiskState; canIn
 
       <VmStrip disk={disk} />
 
-      <div className="mt-2 flex flex-wrap gap-2">
+      <div className="mt-3 flex gap-2">
         <button
           onClick={onLog}
           disabled={!canInspect || !repoReady}
-          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-stone-300 transition-colors duration-150 hover:border-disk/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-md border border-line px-2.5 text-xs text-stone-300 transition-colors duration-150 hover:border-disk/50 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
           title={canInspect ? "Read the warm-up's install log from the repo disk (in a fresh VM)" : "Start a session to read the install log"}
         >
           <ScrollText className="size-3.5 text-disk" aria-hidden />
@@ -276,9 +278,9 @@ function ServerlessDiagram({ disk, canInspect, onLog }: { disk: DiskState; canIn
           {g.installMs ? <span className="font-mono text-faint">{fmtMs(g.installMs)}</span> : null}
         </button>
         {disk.repoDiskName && (
-          <span className="inline-flex min-h-8 items-center gap-1.5 rounded-md bg-muted/60 px-2.5 font-mono text-[11px] text-faint" title="This repo's Archil disk (visible in the Archil console)">
-            <HardDrive className="size-3" aria-hidden />
-            {disk.repoDiskName}
+          <span className="inline-flex min-h-8 min-w-0 max-w-full flex-1 items-center gap-1.5 rounded-md bg-muted/60 px-2.5 font-mono text-[11px] text-faint" title={`${disk.repoDiskName}: this repo's Archil disk (visible in the Archil console)`}>
+            <HardDrive className="size-3 shrink-0" aria-hidden />
+            <span className="truncate">{disk.repoDiskName}</span>
           </span>
         )}
       </div>
@@ -401,31 +403,68 @@ function ChangedList({ items, canInspect, onDiff }: { items: ChangedPath[]; canI
 // ---------- file map ----------
 
 function FileMap({ tree, changedTop, active, onPick }: { tree: TreeEntry[]; changedTop: Set<string>; active: string | null; onPick: (n: string) => void }) {
+  const [all, setAll] = useState(false);
   const max = Math.max(...tree.map((e) => e.bytes), 1);
+  // Like a file explorer: folders first, then files, each alphabetically.
+  const rows = useMemo(
+    () => [...tree].sort((x, y) => (x.type === y.type ? x.name.localeCompare(y.name, undefined, { sensitivity: "base" }) : x.type === "dir" ? -1 : 1)),
+    [tree],
+  );
+  const LIMIT = 14;
+  const shown = all ? rows : rows.slice(0, LIMIT);
+  const dirs = tree.filter((e) => e.type === "dir").length;
   return (
-    <div className="flex flex-wrap gap-1.5">
-      {tree.slice(0, 40).map((e) => {
-        const hot = changedTop.has(e.name);
-        const weight = 1 + Math.log10(1 + (e.bytes / max) * 1000);
-        return (
-          <button
-            key={e.name}
-            onClick={() => onPick(e.name)}
-            style={{ flexGrow: weight, flexBasis: `${Math.round(48 + weight * 18)}px` }}
-            className={`flex min-h-11 min-w-0 cursor-pointer flex-col justify-center rounded-md border px-2 py-1.5 text-left transition-colors duration-200 ${
-              hot ? "border-run/60 bg-run-soft" : "border-line bg-card/50 hover:border-line-strong"
-            } ${active === e.name ? "ring-1 ring-run" : ""}`}
-            title={`${e.name}: ${fmtBytes(e.bytes)}, ${fmtNum(e.files)} file${e.files === 1 ? "" : "s"}${hot ? " (you changed files here)" : ""}`}
-            aria-label={`${e.name}, ${fmtBytes(e.bytes)}${hot ? ", has changes" : ""}`}
-          >
-            <span className="flex min-w-0 items-center gap-1">
-              {e.type === "dir" ? <Folder className={`size-3 shrink-0 ${hot ? "text-run" : "text-disk/70"}`} aria-hidden /> : <FileIcon className={`size-3 shrink-0 ${hot ? "text-run" : "text-faint"}`} aria-hidden />}
-              <span className="truncate font-mono text-[11px] text-stone-200">{e.name}</span>
-            </span>
-            <span className="font-mono text-[10px] text-faint">{fmtBytes(e.bytes)}</span>
-          </button>
-        );
-      })}
+    <div className="overflow-hidden rounded-lg border border-line bg-ink/60">
+      {/* path bar */}
+      <div className="flex items-center gap-1.5 border-b border-line bg-card/70 px-3 py-2 font-mono text-[11px] text-faint">
+        <HardDrive className="size-3 shrink-0 text-disk" aria-hidden />
+        <span className="shrink-0 whitespace-nowrap text-disk">repo disk</span>
+        <ChevronRight className="size-3 shrink-0" aria-hidden />
+        <span className="min-w-0 truncate text-stone-300">/workspace/repo</span>
+        <span className="ml-auto shrink-0 whitespace-nowrap">
+          {dirs} folder{dirs === 1 ? "" : "s"} · {tree.length - dirs} file{tree.length - dirs === 1 ? "" : "s"}
+        </span>
+      </div>
+      {/* column headers */}
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 border-b border-line/60 px-3 py-1.5 text-[10px] font-medium uppercase tracking-wider text-faint">
+        <span>Name</span>
+        <span>Size</span>
+      </div>
+      <ul role="list">
+        {shown.map((e) => {
+          const hot = changedTop.has(e.name);
+          const pct = Math.max(1.5, (e.bytes / max) * 100);
+          const Icon = e.type === "dir" ? (hot ? FolderOpen : Folder) : FileIcon;
+          return (
+            <li key={e.name}>
+              <button
+                onClick={() => onPick(e.name)}
+                className={`group relative grid min-h-8 w-full cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 text-left transition-colors duration-150 hover:bg-muted/70 ${active === e.name ? "bg-run-soft" : ""}`}
+                title={`${e.name}: ${fmtBytes(e.bytes)}${e.type === "dir" ? `, ${fmtNum(e.files)} file${e.files === 1 ? "" : "s"}` : ""}${hot ? " (you changed files here: click to filter)" : ""}`}
+                aria-label={`${e.type === "dir" ? "Folder" : "File"} ${e.name}, ${fmtBytes(e.bytes)}${hot ? ", has your changes" : ""}`}
+              >
+                {/* size bar along the bottom of the row */}
+                <span className={`pointer-events-none absolute inset-y-0.5 left-0 rounded-r-sm ${hot ? "bg-run/10" : "bg-disk/[0.07]"}`} style={{ width: `${pct}%` }} aria-hidden />
+                <span className="relative flex min-w-0 items-center gap-2">
+                  <Icon className={`size-3.5 shrink-0 ${hot ? "text-run" : e.type === "dir" ? "text-disk" : "text-faint"}`} aria-hidden />
+                  <span className={`truncate font-mono text-xs ${hot ? "text-run" : "text-stone-200"}`}>
+                    {e.name}
+                    {e.type === "dir" && <span className="text-faint">/</span>}
+                  </span>
+                  {e.type === "dir" && <span className="shrink-0 font-mono text-[10px] text-faint">{fmtNum(e.files)}</span>}
+                  {hot && <span className="size-1.5 shrink-0 rounded-full bg-run" aria-hidden />}
+                </span>
+                <span className="relative font-mono text-[11px] tabular-nums text-faint">{fmtBytes(e.bytes)}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {rows.length > LIMIT && (
+        <button onClick={() => setAll((v) => !v)} className="w-full cursor-pointer border-t border-line/60 px-3 py-1.5 text-left text-[11px] text-faint transition-colors hover:text-fg">
+          {all ? "Show fewer" : `Show all ${rows.length}`}
+        </button>
+      )}
     </div>
   );
 }

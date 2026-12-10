@@ -457,7 +457,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         ))}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[320px_minmax(0,1fr)_380px]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)_360px] xl:grid-cols-[320px_minmax(0,1fr)_420px]">
         {/* Left: guided test drive */}
         <aside className={`${col("guide")} min-h-0 flex-col border-line bg-bg lg:border-r`} aria-label="Test drive steps">
           <MissionPanel
