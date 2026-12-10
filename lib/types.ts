@@ -19,7 +19,9 @@ export interface Manifest {
   createdAt: string;
   /** Set when Claude set the repo up, e.g. "Rust (cargo)". */
   language?: string;
-  setupBy?: "recipe" | "claude";
+  setupBy?: "recipe" | "claude" | "config";
+  /** From the repo's .archil.json: its tour, and anything in the file that was skipped. */
+  config?: { tour?: import("@/lib/archil-config").ArchilConfig["tour"]; problems?: string[] };
   /** Claude's setup: what it built, or "Not set up: <reason>" when it judged the repo can't work here. */
   setupSummary?: string;
   /** Why the install/build failed: the key error lines from its log (or a timeout). Absent when it succeeded. */
@@ -42,7 +44,7 @@ export interface TourStep {
 
 export interface Tour {
   summary: string;
-  source: "claude" | "heuristic";
+  source: "claude" | "heuristic" | "config";
   steps: TourStep[];
   generatedAt: string;
 }

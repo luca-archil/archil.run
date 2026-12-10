@@ -10,7 +10,9 @@ export interface Manifest {
   /** Ubuntu packages fetched onto the repo disk for the C/C++ code (headers it includes that the image lacks). */
   sysLibs?: string[];
   /** Who set the repo up: a built-in recipe, or Claude (setup-agent.ts) for everything else. */
-  setupBy?: "recipe" | "claude";
+  setupBy?: "recipe" | "claude" | "config";
+  /** From the repo's .archil.json: its tour, and anything in the file that was skipped. */
+  config?: { tour?: import("@/lib/archil-config").ArchilConfig["tour"]; problems?: string[] };
   /** Claude's setup: what it installs and builds, the language, and why not if it couldn't. */
   setupSummary?: string;
   /** Why the install/build failed: the key error lines from its log (or a timeout). Absent when it succeeded. */
@@ -165,8 +167,9 @@ export function suggestCommands(stack: Stack, pkgJson: string | null, files: Set
 export function packageCountCmd(stack: string): string {
   if (stack === "node-pnpm") return "ls node_modules/.pnpm 2>/dev/null | grep -vc '^lock\\|^node_modules$' || echo 0";
   if (stack.startsWith("node")) {
-    // Every directory under any node_modules that holds a package.json at a package root.
-    return `node -e 'const fs=require("fs"),p=require("path");let n=0;function w(d){let es;try{es=fs.readdirSync(d,{withFileTypes:true})}catch{return}for(const e of es){if(!e.isDirectory()||e.name.startsWith("."))continue;const f=p.join(d,e.name);if(e.name.startsWith("@")){w(f);continue}if(fs.existsSync(p.join(f,"package.json")))n++;w(p.join(f,"node_modules"))}}w("node_modules");console.log(n)'`;
+    // Every directory under any node_modules that holds a package.json at a package root. Plain write, not
+    // console.log: VMs set FORCE_COLOR=1, which makes console.log colour numbers and breaks the @@STATS JSON.
+    return `node -e 'const fs=require("fs"),p=require("path");let n=0;function w(d){let es;try{es=fs.readdirSync(d,{withFileTypes:true})}catch{return}for(const e of es){if(!e.isDirectory()||e.name.startsWith("."))continue;const f=p.join(d,e.name);if(e.name.startsWith("@")){w(f);continue}if(fs.existsSync(p.join(f,"package.json")))n++;w(p.join(f,"node_modules"))}}w("node_modules");process.stdout.write(String(n))'`;
   }
   if (stack.startsWith("python")) return "ls -d .venv/lib/python*/site-packages/*.dist-info 2>/dev/null | wc -l";
   return "echo 0";

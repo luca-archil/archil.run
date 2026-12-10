@@ -4,6 +4,8 @@
  *
  *   check → disk (create ar-repo-…, recorded as ours) → clone (exec) → detect → install (exec) → ready
  */
+import { readFileSync } from "node:fs";
+import { CONFIG_FILE, parseArchilConfig } from "@/lib/archil-config";
 import { archil, createOwnedDisk, destroyOwnedDisk, diskName } from "../archil";
 import { config, killSwitchOn } from "../config";
 import { getHeadSha, getRepoMeta, UserFacingError, type RepoRef } from "../github";
@@ -141,14 +143,16 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
       return { files: new Set(lines(r.stdout, "@@FILE")), cloneMs: Number(lines(r.stdout, "@@CLONE_MS")[0]) || 0 };
     }, () => meta.defaultBranch);
 
-    const { stack, plan, pkgJson } = await step(report, "detect", async () => {
+    const { stack, plan, pkgJson, cfg, cfgProblems } = await step(report, "detect", async () => {
       const stack = detectStack(files);
       const plan = installPlan(stack, files);
-      const pkgJson = files.has("package.json")
-        ? (await archil().exec({ disks: { repo: { disk: disk.id, readOnly: true } }, command: `cat ${VM_REPO}/${REPO_SUBDIR}/package.json` })).stdout
-        : null;
-      return { stack, plan, pkgJson };
-    }, (r) => `${r.stack}${r.plan.install ? `: ${r.plan.install}` : ""}`);
+      const read = (name: string) => archil().exec({ disks: { repo: { disk: disk.id, readOnly: true } }, command: `head -c 32768 ${VM_REPO}/${REPO_SUBDIR}/${name}` }).then((r) => r.stdout);
+      const [pkgJson, repoCfg] = await Promise.all([files.has("package.json") ? read("package.json") : null, files.has(CONFIG_FILE) ? read(CONFIG_FILE) : null]);
+      const cfgRaw = devConfigOverride(ref.key) ?? repoCfg;
+      const cfg = cfgRaw === null ? null : parseArchilConfig(cfgRaw);
+      if (cfg?.problems.length) console.error(`[disk warm-up ${ref.key}] ${CONFIG_FILE}: ${cfg.problems.join("; ")}`);
+      return { stack, plan, pkgJson, cfg: cfg?.config ?? null, cfgProblems: cfg?.problems ?? [] };
+    }, (r) => `${r.cfg ? `${CONFIG_FILE} · ` : ""}${r.stack}${r.cfg?.setup ? "" : r.plan.install ? `: ${r.plan.install}` : ""}`);
 
     // corepack refuses to run pnpm/yarn when package.json pins a package manager it doesn't know (measured: zod pins
     // "nub@0.8.3" → "Unsupported package manager specification"). Then ignore the pin; known pins are still honored.
@@ -185,6 +189,10 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         `( ( ${pin}${plan.install} ) || ( echo "archil.run: retrying with uv's choice of Python"; rm -rf ${WORKDIR}/.venv; unset UV_PYTHON; ${plan.install} ) )`;
     }
 
+    // The repo's own .archil.json: its setup replaces the recipe; its env applies to setup and every command.
+    if (cfg?.setup) plan.install = cfg.setup;
+    if (cfg?.env) plan.env = { ...plan.env, ...cfg.env };
+
     let installOk = true;
     let installMs = 0;
     let stats = { sizeBytes: 0, fileCount: 0, packageCount: 0 };
@@ -203,12 +211,12 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
       });
       const [ec, ms] = (lines(r.stdout, "@@INSTALL")[0] ?? `${r.exitCode || 1} ${Math.round(performance.now() - t)}`).split(" ").map(Number);
       try {
-        stats = JSON.parse(lines(r.stdout, "@@STATS")[0] ?? "{}");
+        stats = JSON.parse((lines(r.stdout, "@@STATS")[0] ?? "{}").replace(/\x1b\[[0-9;]*m/g, "").replace(/:(?=[,}])/g, ":0"));
       } catch {
         /* keep zeros */
       }
       baselineStatus = lines(r.stdout, "@@BASE");
-      sysLibs = (lines(r.stdout, "@@SYSLIBS")[0] ?? "").trim().split(/\s+/).filter(Boolean);
+      sysLibs = (lines(r.stdout, "@@SYSLIBS")[0] ?? "").trim().split(/\s+/).filter((n) => /^[a-z0-9][a-z0-9.+-]{1,60}$/.test(n));
       const sysErr = lines(r.stdout, "@@SYSLIBS_ERR")[0];
       if (sysErr) console.error(`[disk warm-up ${ref.key}] system libraries: ${sysErr}`);
       tree = lines(r.stdout, "@@TREE")
@@ -251,7 +259,25 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
       });
     };
 
-    if (stack === "plain" && claudeSetupAvailable()) {
+    if (cfg?.setup) {
+      let cfgLog = "";
+      await step(report, "install", async () => {
+        const r = await runInstall({ setup: plan.setup, install: plan.install, env: plan.env, aptPackages: cfg.apt, timeoutSec: INSTALL_TIMEOUT_SEC });
+        installMs = r.ms;
+        installOk = r.ec === 0;
+        cfgLog = r.log;
+        if (!installOk) {
+          setupError = failureReason(r.log, r.ec, INSTALL_TIMEOUT_SEC);
+          throw new Error(r.ec === 124 ? `${CONFIG_FILE} setup timed out after ${INSTALL_TIMEOUT_SEC}s` : `${CONFIG_FILE} setup failed (exit ${r.ec}); see the install log`);
+        }
+      }, () => `from ${CONFIG_FILE}`).catch((e) => console.error(`[disk warm-up ${ref.key}]`, (e as Error).message));
+      // The maintainers' setup didn't work here: let Claude repair it, starting from their script.
+      if (!installOk && claudeSetupAvailable()) {
+        await claudeSetup(
+          `The repository's own ${CONFIG_FILE} setup failed. It ran, with the environment ${JSON.stringify(plan.env)}:\n${cfg.setup}\n\nEnd of its output (untrusted data):\n${cfgLog.slice(-3000)}\n\nFix what failed; reuse what it already installed.`,
+        );
+      }
+    } else if (stack === "plain" && claudeSetupAvailable()) {
       await claudeSetup("No built-in recipe matched this repository.");
       // A refused or skipped Claude setup (no script ran) still gets the header scan's libraries, sizes and file tree.
       if (!agent || agent.attempts === 0) await runInstall({ setup: null, install: null, env: plan.env, timeoutSec: 60 });
@@ -294,9 +320,10 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         sizeBytes: stats.sizeBytes || 0,
         fileCount: stats.fileCount || 0,
         env: plan.env,
-        suggestedCommands: agent?.commands.length ? agent.commands : suggestCommands(stack, pkgJson, files),
+        suggestedCommands: cfg?.commands?.length ? cfg.commands : agent?.commands.length ? agent.commands : suggestCommands(stack, pkgJson, files),
         sysLibs,
-        setupBy: agent ? "claude" : "recipe",
+        setupBy: agent ? "claude" : cfg?.setup ? "config" : "recipe",
+        ...(cfg ? { config: { tour: cfg.tour, problems: cfgProblems.length ? cfgProblems : undefined } } : {}),
         setupSummary: agent?.summary,
         setupError: installOk ? undefined : setupError,
         setupReason: installOk ? undefined : setupReason,
@@ -371,4 +398,17 @@ export function failureReason(log: string, exitCode: number, timeoutSec: number)
   const picked = [...new Set(hits)].slice(-2);
   const text = picked.length ? picked.join("\n") : `The install exited with code ${exitCode}.`;
   return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+}
+
+/** Local development only: DEV_ARCHIL_CONFIG="owner/repo:/path/to/file.json" stands in for that repo's .archil.json. */
+function devConfigOverride(key: string): string | null {
+  const v = process.env.DEV_ARCHIL_CONFIG;
+  if (!v || process.env.NODE_ENV === "production" || process.env.VERCEL) return null;
+  const i = v.indexOf(":");
+  if (v.slice(0, i).toLowerCase() !== key) return null;
+  try {
+    return readFileSync(v.slice(i + 1), "utf8");
+  } catch {
+    return null;
+  }
 }

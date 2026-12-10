@@ -44,10 +44,16 @@ export function MissionPanel({ tour, description, completed, canRun, preview, re
           {tour && (
             <span
               className="ml-auto inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-[11px] normal-case tracking-normal text-faint"
-              title={tour.source === "claude" ? "Steps written by Claude from the README and project files" : "Steps found in the README and package scripts"}
+              title={
+                tour.source === "config"
+                  ? "Steps written by the repo's maintainers in .archil.json"
+                  : tour.source === "claude"
+                    ? "Steps written by Claude from the README and project files"
+                    : "Steps found in the README and package scripts"
+              }
             >
               {tour.source === "claude" ? <Sparkles className="size-3" aria-hidden /> : null}
-              {tour.source === "claude" ? "from the README, by Claude" : "from the README"}
+              {tour.source === "config" ? "from .archil.json" : tour.source === "claude" ? "from the README, by Claude" : "from the README"}
             </span>
           )}
         </div>

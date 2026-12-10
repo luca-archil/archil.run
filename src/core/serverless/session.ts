@@ -39,6 +39,8 @@ export interface Sink {
   ev(e: SessionEvent): void;
   /** Terminal bytes. */
   out?(s: string): void;
+  /** Ask Claude: the assistant's text and the commands it runs (assistant.ts). */
+  bot?(l: import("./assistant").AskLine): void;
 }
 
 const C = { reset: "\x1b[0m", dim: "\x1b[2m", red: "\x1b[31m" };

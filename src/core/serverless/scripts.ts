@@ -184,6 +184,13 @@ export const HEADER_PACKAGES: [string, string][] = [
 ];
 
 /**
+ * dpkg -x skips maintainer scripts, so commands a package exposes through update-alternatives (figlet -> figlet-figlet)
+ * are missing. Read each package's postinst for `update-alternatives --install <link> <name> <target>` and add the link
+ * inside the sysroot's usr/bin. Only literal paths; links to anything already on the machine are left alone.
+ */
+const ALT_LINKS = String.raw`for d in /tmp/debs/*.deb; do rm -rf /tmp/ctl; dpkg -e "$d" /tmp/ctl 2>/dev/null && [ -f /tmp/ctl/postinst ] && sed -z 's/\\\n/ /g' /tmp/ctl/postinst; echo; done | grep -aoE -- '--install[[:space:]]+/[A-Za-z0-9._/+-]+[[:space:]]+[A-Za-z0-9._+-]+[[:space:]]+/[A-Za-z0-9._/+-]+' | while read -r _ link _ target; do case "$link" in /usr/bin/*|/bin/*) ;; *) continue;; esac; n=$(basename "$link"); [ -e "$S$target" ] && [ ! -e "$S/usr/bin/$n" ] && ! command -v "$n" >/dev/null 2>&1 && mkdir -p "$S/usr/bin" && ln -s "$S$target" "$S/usr/bin/$n"; done; rm -rf /tmp/ctl`;
+
+/**
  * Root, in the warm-up VM: find headers the code includes that the image lacks, add `extra` packages (from a
  * Claude-written setup), download them (and any dependencies the image lacks) and unpack them into the sysroot on the
  * repo disk. Prints `@@SYSLIBS <packages>`. Best effort: a failure here never fails the warm-up.
@@ -203,6 +210,7 @@ const sysLibsScript = (extra: string[] = []) => {
   find "$S" -type l | while read -r l; do t=$(readlink "$l"); case "$t" in /*) [ -e "$S$t" ] && ln -sfn "$S$t" "$l";; esac; done
   # dpkg -x skips maintainer scripts, so update-alternatives links (automake -> automake-1.16) are missing.
   for f in "$S"/usr/bin/*-[0-9]*; do [ -f "$f" ] || continue; b=$(echo "$f" | sed -E 's/-[0-9][0-9.]*$//'); [ "$b" != "$f" ] && [ ! -e "$b" ] && ! command -v "$(basename "$b")" >/dev/null 2>&1 && ln -s "$(basename "$f")" "$b"; done
+  ${ALT_LINKS}
   # pkg-config files name prefix=/usr; point them at the sysroot.
   find "$S" -name '*.pc' -exec sed -i "s#^prefix=/usr#prefix=$S/usr#" {} + 2>/dev/null
   echo "@@SYSLIBS $pkgs"

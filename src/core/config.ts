@@ -1,6 +1,6 @@
 import { kv } from "./kv";
 
-function num(name: string, def: number): number {
+export function num(name: string, def: number): number {
   const v = process.env[name];
   if (v === undefined || v === "") return def;
   const n = Number(v);
@@ -34,6 +34,8 @@ export const config = {
   warmupsPerDay: num("WARMUPS_PER_DAY", 50),
   headCacheSec: num("HEAD_CACHE_SEC", 600),
   refreshMinIntervalSec: num("REFRESH_MIN_INTERVAL_SEC", 3600),
+  /** Automatic re-setups after new commits, site-wide per day (any page view can trigger one, signed in or not). */
+  refreshesPerDay: num("REFRESHES_PER_DAY", 20),
 
   /** Boot value of the kill switch; admins flip it at runtime (stored in KV). */
   killSwitchEnv: bool("KILL_SWITCH", false),

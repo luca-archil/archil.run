@@ -4,8 +4,9 @@ import { viewer, type Viewer } from "@/auth";
 import { UserFacingError } from "@/src/core/github";
 import { SessionGoneError, type Sink } from "@/src/core/serverless/session";
 import type { SessionEvent } from "@/src/core/events";
+import type { AskLine } from "@/src/core/serverless/assistant";
 
-export type Line = { t: "out"; d: string } | { t: "ev"; e: SessionEvent } | { t: "error"; message: string; status?: number };
+export type Line = { t: "out"; d: string } | { t: "ev"; e: SessionEvent } | { t: "bot"; l: AskLine } | { t: "error"; message: string; status?: number };
 
 /**
  * A streamed response of newline-delimited JSON lines: {t:"out",d} terminal bytes, {t:"ev",e} session events.
@@ -25,7 +26,7 @@ export function ndjson(work: (sink: Sink) => Promise<void>): Response {
         }
       };
       try {
-        await work({ ev: (e) => write({ t: "ev", e }), out: (d) => write({ t: "out", d }) });
+        await work({ ev: (e) => write({ t: "ev", e }), out: (d) => write({ t: "out", d }), bot: (l) => write({ t: "bot", l }) });
       } catch (e) {
         const gone = e instanceof SessionGoneError;
         if (gone && e.ended) write({ t: "ev", e: e.ended });

@@ -6,6 +6,7 @@
  */
 import { config, killSwitchOn } from "./config";
 import { getHeadSha, type RepoRef } from "./github";
+import { kv } from "./kv";
 import { store } from "./store";
 import { isDiskWarming, warmupDisk } from "./serverless/warmup";
 
@@ -26,7 +27,9 @@ export async function maybeRefresh(ref: RepoRef): Promise<{ state: "fresh" | "be
   const last = repo.lastRefreshAt ? Date.parse(repo.lastRefreshAt) : 0;
   if (Date.now() - last < config.refreshMinIntervalSec * 1000) return { state: "behind" };
 
-  await store.patchRepo(ref.key, { lastRefreshAt: new Date().toISOString() });
+  const day = `refreshes:${new Date().toISOString().slice(0, 10)}`;
+  if ((await kv().count(day)) >= config.refreshesPerDay) return { state: "behind" };
+  await Promise.all([kv().incr(day, 2 * 86400), store.patchRepo(ref.key, { lastRefreshAt: new Date().toISOString() })]);
   const work = warmupDisk(ref, { gallery: true }).catch((e) => console.error(`refresh ${ref.key} failed:`, e.message));
   return { state: "refreshing", work };
 }

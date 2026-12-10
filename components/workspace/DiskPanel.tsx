@@ -21,6 +21,7 @@ import {
   ChevronRight,
   FolderOpen,
 } from "lucide-react";
+import { PinConfig } from "./PinConfig";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtBytes, fmtMs, fmtNum } from "@/lib/format";
 
@@ -75,7 +76,7 @@ export interface DiskState {
 }
 export type Drawer =
   | { kind: "diff"; path: string; status?: string; text?: string; error?: string; truncated?: boolean }
-  | { kind: "log"; text?: string; error?: string };
+  | { kind: "log"; text?: string; error?: string; /** The working setup as a .archil.json to commit. */ config?: string };
 
 interface Props {
   disk: DiskState;
@@ -543,6 +544,11 @@ function DrawerView({ drawer, onClose }: { drawer: Drawer; onClose: () => void }
           Written once by the warm-up onto this repo&apos;s Archil disk. It&apos;s read from the shared disk: it was never copied to you.
         </p>
       )}
+      {drawer.kind === "log" && drawer.config && (
+        <div className="border-b border-line px-4 py-3">
+          <PinConfig config={drawer.config} />
+        </div>
+      )}
       <div className="thin-scroll flex-1 overflow-auto p-4">
         {loading && (
           <p className="inline-flex items-center gap-2 text-xs text-dim">
@@ -594,4 +600,5 @@ function Section({ title, icon: Icon, right, children }: { title: string; icon: 
     </section>
   );
 }
+
 

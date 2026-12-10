@@ -46,7 +46,7 @@ export const TOUR_VERSION = 9;
 export interface Tour {
   version?: number;
   summary: string;
-  source: "claude" | "heuristic";
+  source: "claude" | "heuristic" | "config";
   /** Repo steps were each run once in a VM against this repo's disk and passed. */
   verified?: boolean;
   steps: TourStep[];
@@ -349,6 +349,29 @@ async function claudeSteps(m: Manifest, ctx: RepoContext, verify?: Verifier): Pr
 
 export async function buildTour(ref: RepoRef, m: Manifest, description: string | null, verify?: Verifier): Promise<Tour> {
   const ctx = await gather(ref, m);
+  // The repo's own .archil.json tour: the maintainers' steps, as written (no Claude call, no verification).
+  const own = m.config?.tour;
+  if (own?.steps.length) {
+    return {
+      summary: own.summary ?? description ?? `${m.repo}: ${m.stack.replace("-", " / ")} project.`,
+      version: TOUR_VERSION,
+      source: "config",
+      steps: wrap(
+        own.steps.map((s, i) => ({
+          id: `repo-${i}`,
+          kind: "repo" as const,
+          title: s.title,
+          explain: s.explain ?? "",
+          command: s.command,
+          check: { kind: "command" as const, match: [s.command], success: !s.interactive },
+          ...(s.interactive ? { interactive: true } : {}),
+        })),
+        m,
+        ctx,
+      ),
+      generatedAt: new Date().toISOString(),
+    };
+  }
   const fromClaude = await claudeSteps(m, ctx, verify);
   const repoSteps = fromClaude?.steps ?? heuristicSteps(m, ctx);
   return {

@@ -7,6 +7,9 @@ import { fmtBytes, fmtMs, fmtNum } from "@/lib/format";
 import { Terminal, type SessionEvent, type TerminalHandle } from "./Terminal";
 import { Turnstile, turnstileEnabled } from "./Turnstile";
 import { currentStep, MissionPanel, type StepDone } from "./workspace/MissionPanel";
+import { toArchilConfig } from "@/lib/archil-config";
+import { AskClaude } from "./workspace/AskClaude";
+import { PinConfig } from "./workspace/PinConfig";
 import { DiskPanel, type ChangedPath, type DiskState, type Drawer, type TimelineItem, type TimelineKind, type TreeEntry, type VmRun } from "./workspace/DiskPanel";
 
 type Phase =
@@ -473,7 +476,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         </aside>
 
         {/* Center: terminal */}
-        <section className={`${col("terminal")} min-h-0 flex-col bg-ink`} aria-label="Terminal">
+        <section className={`${col("terminal")} relative min-h-0 flex-col bg-ink`} aria-label="Terminal">
           {live && m && <SetupBanner m={m} />}
           {live && promptMs !== null && step?.command && (
             <div className="flex shrink-0 items-center gap-3 border-b border-line bg-card/60 px-3 py-2">
@@ -504,6 +507,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
                 />
               </div>
             )}
+            {live && sessionId && promptMs !== null && !coldOverlay && <AskClaude sessionId={sessionId} repoName={`${owner}/${repo}`} term={termRef} onEvent={onEvent} />}
             {coldOverlay && (
               <div className="absolute inset-0 overflow-auto bg-ink/95 p-8">
                 <WarmupList steps={warmSteps} labels={STEP_LABEL} />
@@ -557,9 +561,11 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
               setDrawer((d) => (d?.kind === "diff" && d.path === path ? { kind: "diff", path, status: b.status, text: b.text, error: r?.ok ? undefined : b.error, truncated: !!b.truncated } : d));
             }}
             onLog={async () => {
-              setDrawer({ kind: "log" });
+              // A setup that worked (and didn't come from the repo's own file) can be pinned: offer it as .archil.json.
+              const config = m && m.installOk && m.setupBy !== "config" && m.installCommand ? toArchilConfig(m, tour) : undefined;
+              setDrawer({ kind: "log", config });
               const r = await api("install-log");
-              setDrawer((d) => (d?.kind === "log" ? { kind: "log", text: r?.body?.text, error: r?.ok ? undefined : "Couldn't read the install log." } : d));
+              setDrawer((d) => (d?.kind === "log" ? { kind: "log", config, text: r?.body?.text, error: r?.ok ? undefined : "Couldn't read the install log." } : d));
             }}
             onCloseDrawer={() => setDrawer(null)}
           />
@@ -614,6 +620,16 @@ function StartCard({ view, onStart, canStart, turnstile }: { view: RepoView; onS
               ? "Someone is warming this repo up right now. You'll join in."
               : "First visit: we set the repo up on an Archil disk once: clone, install, build (15 s to a few minutes)."}
         </p>
+        {ready && m && m.setupBy === "config" && (
+          <p className="mt-3 text-xs text-faint">
+            Set up from this repo&apos;s own <code className="font-mono text-dim">.archil.json</code>.
+          </p>
+        )}
+        {ready && m && m.installOk && m.setupBy !== "config" && m.installCommand && (
+          <div className="mt-4 flex justify-center">
+            <PinConfig compact config={toArchilConfig(m, view.tour)} />
+          </div>
+        )}
         {ready && m && setupNote(m) && (
           <p className="mt-3 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-left text-xs leading-relaxed text-warn/90">
             {setupNote(m)}

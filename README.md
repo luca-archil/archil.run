@@ -16,6 +16,29 @@ visit sets it up once, all onto the disk:
   reason. `src/core/serverless/setup-agent.ts`.
 - C/C++ headers the code includes (`ncurses.h`, `openssl/…`) are fetched as Ubuntu packages into a sysroot on the disk.
 
+**`.archil.json`.** A repo can pin its own setup by committing `.archil.json` at its root:
+
+```json
+{
+  "setup": "make deps && make",
+  "apt": ["libncurses-dev"],
+  "env": { "RUST_LOG": "info" },
+  "commands": ["make test", "./bin/app --help"],
+  "tour": { "summary": "…", "steps": [{ "title": "Run the tests", "command": "make test", "explain": "…" }] }
+}
+```
+
+Every field is optional. `setup` replaces the built-in recipe and Claude (Claude repairs it if it fails here); `env`
+applies to setup and every visitor command; the `tour` replaces the generated one. It runs with the same trust as the
+repo's code (unprivileged throwaway VM, egress allowlist). Any setup that worked can be copied as a `.archil.json`
+from the install log panel. `lib/archil-config.ts`.
+
+**Ask Claude.** A floating button on the terminal opens a small panel: visitors ask about the repo in plain English
+and Claude (Sonnet) reads the code and runs commands to answer. Each command goes through the same path as a typed
+one (fresh VM, the visitor's own disk, same egress allowlist) and shows in the terminal. Nothing is sent until a
+visitor asks; answers are short, a question runs at most a few commands, and there are per-session and per-day caps
+(`ASK_*` in `.env.example`). `src/core/serverless/assistant.ts`.
+
 Everyone after that starts from the same disk, read-only, with the project already built. Nothing is cloned or
 installed per visitor.
 

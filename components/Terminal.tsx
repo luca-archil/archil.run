@@ -15,6 +15,13 @@ export interface TerminalHandle {
   /** Type text into the shell (click-to-run for suggested commands and tour steps). */
   paste(text: string): void;
   focus(): void;
+  /** Ask Claude ran a command (server-side): show it like a typed one, then its output, then the prompt again. */
+  claudeBegin(command: string): void;
+  claudeOut(data: string): void;
+  claudeEnd(cwd?: string): void;
+  /** A command (typed or Claude's) is running. */
+  busy(): boolean;
+  size(): { cols: number; rows: number };
 }
 
 interface Props {
@@ -33,7 +40,7 @@ interface Props {
 }
 
 const WORKDIR = "/workspace/repo";
-const C = { reset: "\x1b[0m", dim: "\x1b[2m", green: "\x1b[32m", blue: "\x1b[34m", red: "\x1b[31m" };
+const C = { reset: "\x1b[0m", dim: "\x1b[2m", green: "\x1b[32m", blue: "\x1b[34m", red: "\x1b[31m", coral: "\x1b[38;2;244;165;155m" };
 
 /**
  * xterm.js plus a small line editor that runs here in the browser (there is no machine to talk to between
@@ -54,6 +61,11 @@ export function Terminal({ sessionId, ready, repo, onEvent, onExit, onGone, onAc
     focus() {
       shell.current?.focus();
     },
+    claudeBegin: (c) => shell.current?.claudeBegin(c),
+    claudeOut: (d) => shell.current?.claudeOut(d),
+    claudeEnd: (cwd) => shell.current?.claudeEnd(cwd),
+    busy: () => shell.current?.busy() ?? false,
+    size: () => shell.current?.size() ?? { cols: 100, rows: 30 },
   }));
 
   useEffect(() => {
@@ -160,6 +172,9 @@ class Shell {
   // Input for a running command, coalesced so keystrokes arrive in order.
   private pendingInput = "";
   private sending = false;
+  // A command Claude is running: its output is written here; the visitor's typing waits in typeahead.
+  private claude = false;
+  private claudeLast = "\n";
 
   constructor(
     private t: import("@xterm/xterm").Terminal,
@@ -188,8 +203,49 @@ class Shell {
     this.drain();
   }
 
+  busy() {
+    return !!this.running || this.claude;
+  }
+
+  size() {
+    return { cols: this.t.cols, rows: this.t.rows };
+  }
+
+  claudeBegin(command: string) {
+    if (this.gone) return;
+    this.claude = true;
+    this.claudeLast = "\n";
+    const shown = command.length > 300 ? `${command.slice(0, 300)}…` : command;
+    this.t.write(`\r\x1b[K${this.promptText()}${shown.replace(/\n/g, "\r\n> ")}  ${C.coral}(Claude)${C.reset}\r\n`);
+  }
+
+  claudeOut(data: string) {
+    if (this.gone || !this.claude || !data) return;
+    this.t.write(data);
+    this.claudeLast = data.at(-1)!;
+  }
+
+  claudeEnd(cwd?: string) {
+    if (this.gone || !this.claude) return;
+    if (this.claudeLast !== "\n") this.t.write(`${C.dim}⏎${C.reset}\r\n`);
+    this.claude = false;
+    if (cwd && !this.running) this.cwd = cwd;
+    if (this.running) return;
+    // Back to the prompt, with whatever the visitor had half-typed.
+    this.t.write(this.promptText());
+    const keep = this.line;
+    this.line = "";
+    this.cursor = 0;
+    this.edit(keep);
+    this.drain();
+  }
+
   input(data: string) {
     if (this.gone) return;
+    if (this.claude) {
+      this.typeahead += data;
+      return;
+    }
     if (this.running) {
       this.pendingInput += data;
       void this.flushInput();
@@ -237,7 +293,7 @@ class Shell {
   }
 
   private drain() {
-    if (!this.typeahead || this.running || !this.ready || this.gone) return;
+    if (!this.typeahead || this.running || this.claude || !this.ready || this.gone) return;
     const t = this.typeahead;
     this.typeahead = "";
     this.edit(t);
