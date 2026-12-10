@@ -62,7 +62,7 @@ domain in a GitHub URL opens that repo here. Deeper GitHub paths (`/tree/main/sr
 
 - **Kill switch:** `/admin` → "Stop new sessions" (stored on the state disk; takes effect immediately).
   `KILL_SWITCH=true` sets the default.
-- **Limits** (env): `SESSIONS_PER_USER_PER_DAY` (5), `SESSIONS_PER_USER_LIVE` (2), `MAX_SESSIONS` (100),
+- **Limits** (env): `SESSIONS_PER_USER_PER_DAY` (10), `SESSIONS_PER_USER_LIVE` (2), `MAX_SESSIONS` (100),
   `WARMUPS_PER_DAY` (50), `SESSION_IDLE_SEC` (600), `SESSION_HARD_CAP_SEC` (1800).
 - **Cleanup** runs every minute from the cron: it ends idle and over-time sessions, deletes visitors' disks whose session
   is gone, and deletes repo disks replaced by a refresh. It only touches disks recorded as created by archil.run, and

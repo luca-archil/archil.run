@@ -26,7 +26,7 @@ export const config = {
 
   sessionIdleSec: num("SESSION_IDLE_SEC", 600),
   sessionHardCapSec: num("SESSION_HARD_CAP_SEC", 1800),
-  sessionsPerUserPerDay: num("SESSIONS_PER_USER_PER_DAY", 5),
+  sessionsPerUserPerDay: num("SESSIONS_PER_USER_PER_DAY", 10),
   /** Live sessions one user may hold at once (tabs). */
   sessionsPerUserLive: num("SESSIONS_PER_USER_LIVE", 2),
   /** Sessions hold no machine (only a small scratch disk), so the cap is about disk count and exec volume. */
