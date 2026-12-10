@@ -222,12 +222,14 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
     };
 
     /** Claude reads how the project builds and writes the setup; failures go back to it (setup-agent.ts). */
+    let setupError: string | undefined;
+    let timeoutUsed = INSTALL_TIMEOUT_SEC;
     const claudeSetup = async (why: string) => {
       const deadline = Date.now() + WARM_BUDGET_MS - (performance.now() - t0); // wall clock, as setup-agent compares
       await step(report, "install", async () => {
         const ctx = await archil().exec({ disks: rw, command: `${asRoot}${contextScript()}` });
         const res = await setupWithClaude(meta.fullName, `${why}\n\n${ctx.stdout.slice(0, 60_000)}`, async (p) => {
-          const timeoutSec = Math.max(60, Math.min(INSTALL_TIMEOUT_SEC, Math.floor((deadline - Date.now()) / 1000) - 60));
+          const timeoutSec = (timeoutUsed = Math.max(60, Math.min(INSTALL_TIMEOUT_SEC, Math.floor((deadline - Date.now()) / 1000) - 60)));
           const r = await runInstall({ setup: plan.setup, install: p.script, env: { ...plan.env, ...envRecord(p) }, aptPackages: p.apt_packages, timeoutSec });
           return { ok: r.ec === 0, exitCode: r.ec, ms: r.ms, log: r.log };
         }, { deadline, onPlan: (p, i) => report({ step: "install", status: "running", detail: `${i > 1 ? `attempt ${i}: ` : ""}${p.summary || p.language}` }) });
@@ -238,6 +240,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         agent = { summary: fin.plan.feasible ? fin.plan.summary : `Not set up: ${fin.plan.reason}`, language: fin.plan.language, attempts: res.attempts.length, commands: fin.plan.commands };
         installMs = res.attempts.reduce((n, a) => n + a.ms, 0);
         installOk = fin.ok;
+        setupError = fin.ok || !fin.plan.feasible ? undefined : failureReason(fin.log, fin.exitCode, timeoutUsed);
         if (!fin.ok) throw new Error(fin.plan.feasible ? `Setup failed after ${res.attempts.length} attempt(s); see the install log` : `Can't run here: ${fin.plan.reason}`);
       }, () => `${agent?.language ?? ""}${agent && agent.attempts > 1 ? `, ${agent.attempts} attempts` : ""}`).catch((e) => {
         // Still serve the code without a build (labelled in the UI).
@@ -257,6 +260,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         installMs = r.ms;
         installOk = r.ec === 0;
         recipeLog = r.log;
+        if (!installOk) setupError = failureReason(r.log, r.ec, INSTALL_TIMEOUT_SEC);
         if (!installOk) throw new Error(r.ec === 124 ? `Install timed out after ${INSTALL_TIMEOUT_SEC}s` : `Install failed (exit ${r.ec}); see the install log`);
       }, () => `${stats.packageCount} packages`).catch((e) => {
         if (!plan.install) return;
@@ -292,6 +296,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         sysLibs,
         setupBy: agent ? "claude" : "recipe",
         setupSummary: agent?.summary,
+        setupError: installOk ? undefined : setupError,
         language: agent?.language,
         setupAttempts: agent?.attempts,
         createdAt: new Date().toISOString(),
@@ -350,3 +355,17 @@ export async function gcRetiredDisks(inUse: Set<string>): Promise<number> {
 
 export type { RepoRecord };
 export { WORKDIR };
+
+/** The few lines that say why an install/build failed, for the repo page. Logs are untrusted text: plain, capped. */
+export function failureReason(log: string, exitCode: number, timeoutSec: number): string {
+  if (exitCode === 124) return `The install and build didn't finish within about ${Math.round(timeoutSec / 60)} minutes.`;
+  const noise = /aborting due to|build failed|waiting for other jobs|to learn more|for more information|see the full|npm ERR! A complete log|^\s*\|/i;
+  const hits = log
+    .split("\n")
+    .slice(-120)
+    .map((l) => l.replace(/\x1b\[[0-9;]*m/g, "").trim())
+    .filter((l) => /(^|\b)(error|fatal|E:|ERR!|Traceback|ModuleNotFoundError|undefined reference|No such file|not found)\b/i.test(l) && !noise.test(l));
+  const picked = [...new Set(hits)].slice(-2);
+  const text = picked.length ? picked.join("\n") : `The install exited with code ${exitCode}.`;
+  return text.length > 400 ? `${text.slice(0, 400)}…` : text;
+}

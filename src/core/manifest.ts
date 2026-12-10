@@ -13,6 +13,8 @@ export interface Manifest {
   setupBy?: "recipe" | "claude";
   /** Claude's setup: what it installs and builds, the language, and why not if it couldn't. */
   setupSummary?: string;
+  /** Why the install/build failed: the key error lines from its log (or a timeout). Absent when it succeeded. */
+  setupError?: string;
   language?: string;
   setupAttempts?: number;
   repo: string;

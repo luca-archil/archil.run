@@ -1,6 +1,6 @@
 "use client";
 
-import { BookOpen, Cpu, HardDrive, Loader2, Play, Power, RotateCcw, SquareTerminal, Timer as TimerIcon, Zap } from "lucide-react";
+import { BookOpen, Cpu, HardDrive, Loader2, Play, Power, RotateCcw, SquareTerminal, Timer as TimerIcon, TriangleAlert, X, Zap } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RepoView } from "@/lib/types";
 import { fmtBytes, fmtMs, fmtNum } from "@/lib/format";
@@ -474,6 +474,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
 
         {/* Center: terminal */}
         <section className={`${col("terminal")} min-h-0 flex-col bg-ink`} aria-label="Terminal">
+          {live && m && <SetupBanner m={m} />}
           {live && promptMs !== null && step?.command && (
             <div className="flex shrink-0 items-center gap-3 border-b border-line bg-card/60 px-3 py-2">
               <span className="shrink-0 text-[11px] font-medium uppercase tracking-wider text-run">Next</span>
@@ -692,12 +693,32 @@ function preinstalled(m: { packageCount: number; language?: string; installOk: b
   return "Code ready";
 }
 
-/** Why a Claude-set-up repo isn't built: Claude's own reason when it judged the repo can't work here. */
-function setupNote(m: { setupBy?: string; installOk: boolean; setupSummary?: string }): string | null {
-  if (m.setupBy !== "claude" || m.installOk) return null;
+/** Why a repo isn't built: Claude's own reason when it judged the repo can't work here, else that setup failed. */
+function setupNote(m: { setupBy?: string; installOk: boolean; setupSummary?: string; installCommand?: string | null; setupAttempts?: number }): string | null {
+  if (m.installOk || (m.setupBy !== "claude" && !m.installCommand)) return null;
   const s = m.setupSummary ?? "";
   if (s.startsWith("Not set up: ")) return `Can't build here: ${s.slice("Not set up: ".length)} You can still browse and read the code.`;
-  return "Setup didn't succeed, so the project isn't built. The code is all here; the install log shows what went wrong.";
+  const tries = m.setupAttempts && m.setupAttempts > 1 ? ` after ${m.setupAttempts} attempts` : "";
+  return `Setup didn't succeed${tries}, so the project isn't built and build or test commands may fail. The code is all here; the install log (right panel) has the full output.`;
+}
+
+/** Above the terminal while a session runs on a repo that isn't built: why, so failing commands aren't a surprise. */
+function SetupBanner({ m }: { m: NonNullable<RepoView["serverless"]>["manifest"] & object }) {
+  const [open, setOpen] = useState(true);
+  const note = setupNote(m);
+  if (!note || !open) return null;
+  return (
+    <div role="status" className="flex shrink-0 gap-2.5 border-b border-warn/30 bg-warn/[0.07] px-3 py-2.5 text-xs leading-relaxed text-warn/90">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p>{note}</p>
+        {m.setupError && <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11px] text-warn/75">{m.setupError}</pre>}
+      </div>
+      <button onClick={() => setOpen(false)} aria-label="Dismiss" className="-m-1 size-6 shrink-0 cursor-pointer rounded p-1 text-warn/70 transition-colors hover:bg-warn/10 hover:text-warn">
+        <X className="size-4" aria-hidden />
+      </button>
+    </div>
+  );
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

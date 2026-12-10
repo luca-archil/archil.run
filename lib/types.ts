@@ -22,6 +22,8 @@ export interface Manifest {
   setupBy?: "recipe" | "claude";
   /** Claude's setup: what it built, or "Not set up: <reason>" when it judged the repo can't work here. */
   setupSummary?: string;
+  /** Why the install/build failed: the key error lines from its log (or a timeout). Absent when it succeeded. */
+  setupError?: string;
 }
 
 export type StepCheck = { kind: "prompt" } | { kind: "command"; match: string[]; success: boolean } | { kind: "file_changed" };
