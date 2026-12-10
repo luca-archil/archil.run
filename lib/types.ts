@@ -20,6 +20,8 @@ export interface Manifest {
   /** Set when Claude set the repo up, e.g. "Rust (cargo)". */
   language?: string;
   setupBy?: "recipe" | "claude";
+  /** Claude's setup: what it built, or "Not set up: <reason>" when it judged the repo can't work here. */
+  setupSummary?: string;
 }
 
 export type StepCheck = { kind: "prompt" } | { kind: "command"; match: string[]; success: boolean } | { kind: "file_changed" };

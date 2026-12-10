@@ -248,8 +248,8 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
 
     if (stack === "plain" && claudeSetupAvailable()) {
       await claudeSetup("No built-in recipe matched this repository.");
-      // A failed or skipped Claude setup still gets the header scan's libraries and the file tree.
-      if (!agent) await runInstall({ setup: null, install: null, env: plan.env, timeoutSec: 60 });
+      // A refused or skipped Claude setup (no script ran) still gets the header scan's libraries, sizes and file tree.
+      if (!agent || agent.attempts === 0) await runInstall({ setup: null, install: null, env: plan.env, timeoutSec: 60 });
     } else {
       let recipeLog = "";
       await step(report, "install", async () => {

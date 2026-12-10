@@ -418,7 +418,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
         {m && (
           <span className="hidden items-center gap-1 text-xs text-faint md:inline-flex">
             <Zap className="size-3 text-run" aria-hidden />
-            {preinstalled(m)} · {fmtBytes(m.sizeBytes)}
+            <span title={setupNote(m) ?? undefined}>{preinstalled(m)}</span> · {fmtBytes(m.sizeBytes)}
           </span>
         )}
         <div className="ml-auto flex items-center gap-3">
@@ -611,8 +611,11 @@ function StartCard({ view, onStart, canStart, turnstile }: { view: RepoView; onS
             ? `On its own Archil disk: ${preinstalled(m)}. You get a terminal in about a second.`
             : status === "warming"
               ? "Someone is warming this repo up right now. You'll join in."
-              : "First visit: we put the repo and its dependencies on an Archil disk once (about 15 s)."}
+              : "First visit: we set the repo up on an Archil disk once: clone, install, build (15 s to a few minutes)."}
         </p>
+        {ready && m && setupNote(m) && (
+          <p className="mt-3 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-left text-xs leading-relaxed text-warn/90">{setupNote(m)}</p>
+        )}
         <p className="mt-5 text-xs leading-relaxed text-faint">
           You&apos;ll run someone else&apos;s code in a throwaway environment. Don&apos;t paste secrets. Your changes are private to you and deleted when you leave.
         </p>
@@ -685,8 +688,16 @@ function SummaryCard({ s, steps, onAgain }: { s: Summary; steps: string | null; 
 /** What's already on the repo disk: package count for Node/Python, else the language set up and built by Claude. */
 function preinstalled(m: { packageCount: number; language?: string; installOk: boolean }): string {
   if (m.packageCount > 0) return `${fmtNum(m.packageCount)} packages pre-installed`;
-  if (m.language) return m.installOk ? `${m.language.split(" (")[0]} toolchain and build ready` : "Code only (setup didn't succeed)";
+  if (m.language) return m.installOk ? `${m.language.split(" (")[0]} toolchain and build ready` : "code only, not built";
   return "Code ready";
+}
+
+/** Why a Claude-set-up repo isn't built: Claude's own reason when it judged the repo can't work here. */
+function setupNote(m: { setupBy?: string; installOk: boolean; setupSummary?: string }): string | null {
+  if (m.setupBy !== "claude" || m.installOk) return null;
+  const s = m.setupSummary ?? "";
+  if (s.startsWith("Not set up: ")) return `Can't build here: ${s.slice("Not set up: ".length)} You can still browse and read the code.`;
+  return "Setup didn't succeed, so the project isn't built. The code is all here; the install log shows what went wrong.";
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
