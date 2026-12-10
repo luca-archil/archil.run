@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import { Geist, JetBrains_Mono } from "next/font/google";
 import Link from "next/link";
 import { Suspense } from "react";
-import { ArchilMark, ArchilWordmark } from "@/components/ArchilLogo";
+import { ArchilWordmark } from "@/components/ArchilLogo";
+import { RunLogo } from "@/components/RunLogo";
 import { UserMenu } from "@/components/UserMenu";
 import "./globals.css";
 
@@ -30,7 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             href="/"
             className="flex items-center gap-2 font-mono text-sm font-semibold text-cream"
           >
-            <ArchilMark className="size-5 text-cream" title="" />
+            <RunLogo size={22} className="size-[22px] rounded-[3px]" />
             <span>
               archil<span className="text-run">.run</span>
             </span>

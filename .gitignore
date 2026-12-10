@@ -14,3 +14,4 @@ sweep*.json
 
 # Internal working notes (kept local)
 NOTES.md
+.DS_Store

@@ -1,15 +1,7 @@
 /**
- * Archil's mark and wordmark (from archil.com), drawn in currentColor so they take the surrounding text colour.
+ * Archil's wordmark (from archil.com), for the "powered by" credit,, drawn in currentColor so they take the surrounding text colour.
  */
 type P = { className?: string; title?: string };
-
-export function ArchilMark({ className, title = "Archil" }: P) {
-  return (
-    <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label={title} className={className}>
-      <rect x="1.82" y="1.82" width="60.36" height="60.36" fill="none" stroke="currentColor" strokeWidth="2"/><path transform="translate(-115.998 -166.784)" d="M172.376 222.438L169.116 222.447V207.734C169.116 206.191 167.865 204.939 166.321 204.938H156.427C155.042 204.939 153.762 205.677 153.067 206.876L144.003 222.525L123.625 222.59L150.84 175.562L172.376 175.41V222.438ZM168.961 184.194C168.961 182.71 167.017 182.155 166.233 183.415L156.512 199.038C155.836 200.124 156.617 201.53 157.896 201.53H166.088C167.675 201.53 168.961 200.244 168.961 198.657V184.194Z" fill="currentColor"/>
-    </svg>
-  );
-}
 
 export function ArchilWordmark({ className, title = "Archil" }: P) {
   return (

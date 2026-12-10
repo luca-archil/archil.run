@@ -1,7 +1,8 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import Link from "next/link";
-import { ArchilMark, ArchilWordmark } from "@/components/ArchilLogo";
+import { ArchilWordmark } from "@/components/ArchilLogo";
+import { RunLogo } from "@/components/RunLogo";
 import { RepoInput } from "@/components/RepoInput";
 import { getGallery, getStats } from "@/lib/data";
 import { fmtMs, fmtNum } from "@/lib/format";
@@ -17,7 +18,7 @@ export default function Home() {
           rel="noreferrer"
           className="mb-6 flex items-center gap-2 rounded-full border border-archil/30 bg-archil-soft px-3 py-1 text-xs text-disk transition-colors hover:border-archil/60"
         >
-          <ArchilMark className="size-3.5" title="" />
+          <RunLogo size={14} className="size-3.5 rounded-[2px]" />
           Built on Archil disks
         </a>
         <h1 className="text-center text-4xl font-semibold tracking-tight text-cream sm:text-5xl">
@@ -121,10 +122,7 @@ async function Gallery() {
             )}
           </div>
           <div className="mt-2 flex items-center gap-1.5 text-xs text-faint">
-            <ArchilMark
-              className="size-3 text-disk/70 transition-colors group-hover:text-disk"
-              title="On an Archil disk"
-            />
+            <RunLogo size={12} className="size-3 rounded-[2px] opacity-70 transition-opacity group-hover:opacity-100" alt="On an Archil disk" />
             <span className="truncate">{languageOf(g) || "repo"}</span>
           </div>
         </Link>
