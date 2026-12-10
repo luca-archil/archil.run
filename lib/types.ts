@@ -69,13 +69,19 @@ export interface RepoView {
   };
 }
 
+/** A repo the signed-in person has opened ("Your repos"). */
+export interface YourRepo {
+  repo: string;
+  lastOpenedAt: string;
+  state: "ready" | "unbuilt" | "warming" | "failed" | "cold";
+  language: string;
+}
+
 export interface GalleryItem extends RepoView {
   repo: string;
   stack: string;
   test: string;
   approved: boolean;
-  /** Not in the curated list: someone opened it recently and its disk is ready. */
-  recent?: boolean;
 }
 
 export interface Stats {

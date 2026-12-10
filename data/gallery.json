@@ -1,15 +1,89 @@
 {
   "_comment": "Curated repos shown first on the home page. `npm run gallery:check` warms each one and runs its test command.",
   "repos": [
-    { "repo": "expressjs/cors", "stack": "node", "test": "npm test", "approved": false },
-    { "repo": "expressjs/body-parser", "stack": "node", "test": "npm test", "approved": false },
-    { "repo": "pillarjs/path-to-regexp", "stack": "node", "test": "npm test", "approved": false },
-    { "repo": "vercel/ms", "stack": "node", "test": "pnpm test", "approved": false },
-    { "repo": "sindresorhus/slugify", "stack": "node", "test": "npm test", "approved": false },
-    { "repo": "tj/commander.js", "stack": "node", "test": "npm test", "approved": false },
-    { "repo": "pallets/click", "stack": "python", "test": "python -m pytest -q", "approved": false },
-    { "repo": "pallets/itsdangerous", "stack": "python", "test": "python -m pytest -q", "approved": false },
-    { "repo": "psf/requests", "stack": "python", "test": "python -m pytest -q tests/test_utils.py", "approved": false },
-    { "repo": "fastapi/typer", "stack": "python", "test": "python -m pytest -q", "approved": false }
+    {
+      "repo": "textualize/rich",
+      "stack": "python",
+      "test": "python -m pytest -q",
+      "approved": false
+    },
+    {
+      "repo": "sharkdp/hexyl",
+      "stack": "plain",
+      "test": "cargo run -- --help",
+      "approved": false
+    },
+    {
+      "repo": "junegunn/fzf",
+      "stack": "plain",
+      "test": "seq 1000 | ./bin/fzf --filter '99'",
+      "approved": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "stack": "plain",
+      "test": "./jq -n '[range(10)] | map(select(. % 2 == 0))'",
+      "approved": false
+    },
+    {
+      "repo": "alexdantas/nsnake",
+      "stack": "plain",
+      "test": "./bin/nsnake --version",
+      "approved": false
+    },
+    {
+      "repo": "antirez/kilo",
+      "stack": "plain",
+      "test": "make clean && make",
+      "approved": false
+    },
+    {
+      "repo": "redis/redis",
+      "stack": "plain",
+      "test": "./src/redis-server --version",
+      "approved": false
+    },
+    {
+      "repo": "koalaman/shellcheck",
+      "stack": "plain",
+      "test": "./shellcheck quickrun quicktest setgitversion striptests",
+      "approved": false
+    },
+    {
+      "repo": "google/gson",
+      "stack": "plain",
+      "test": "mvn test --projects gson -Dtest=JsonReaderTest -Dsurefire.failIfNoSpecifiedTests=false",
+      "approved": false
+    },
+    {
+      "repo": "rack/rack",
+      "stack": "plain",
+      "test": "bundle exec ruby -Ilib -Itest test/spec_mime.rb",
+      "approved": false
+    },
+    {
+      "repo": "psf/requests",
+      "stack": "python",
+      "test": "python -m pytest -q tests/test_utils.py",
+      "approved": false
+    },
+    {
+      "repo": "fastapi/typer",
+      "stack": "python",
+      "test": "python -m pytest -q",
+      "approved": false
+    },
+    {
+      "repo": "expressjs/cors",
+      "stack": "node",
+      "test": "npm test",
+      "approved": false
+    },
+    {
+      "repo": "tj/commander.js",
+      "stack": "node",
+      "test": "npm test",
+      "approved": false
+    }
   ]
 }

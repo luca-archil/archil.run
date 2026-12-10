@@ -4,9 +4,10 @@ import Link from "next/link";
 import { ArchilWordmark } from "@/components/ArchilLogo";
 import { RunLogo } from "@/components/RunLogo";
 import { RepoInput } from "@/components/RepoInput";
-import { getGallery, getStats } from "@/lib/data";
+import { viewer } from "@/auth";
+import { getGallery, getStats, getYourRepos } from "@/lib/data";
 import { fmtMs, fmtNum } from "@/lib/format";
-import type { GalleryItem } from "@/lib/types";
+import type { GalleryItem, YourRepo } from "@/lib/types";
 
 export default function Home() {
   return (
@@ -36,6 +37,9 @@ export default function Home() {
           fallback={<p className="mt-6 h-5 text-sm text-stone-600"> </p>}
         >
           <StatsLine />
+        </Suspense>
+        <Suspense fallback={null}>
+          <YourRepos />
         </Suspense>
         <h2 className="mt-16 self-start text-sm font-medium uppercase tracking-wider text-stone-500">
           Ready to go
@@ -129,6 +133,59 @@ async function Gallery() {
       ))}
     </div>
   );
+}
+
+/** The repos this person opened before (only they see it). Nothing when signed out or new. */
+async function YourRepos() {
+  await connection();
+  const v = await viewer();
+  if (!v) return null;
+  const items = await getYourRepos(v.id).catch(() => []);
+  if (!items.length) return null;
+  return (
+    <section className="mt-16 w-full" aria-labelledby="your-repos">
+      <h2 id="your-repos" className="text-sm font-medium uppercase tracking-wider text-stone-500">
+        Your repos
+      </h2>
+      <div className="mt-4 grid w-full gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {items.map((r) => (
+          <Link
+            key={r.repo}
+            href={`/${r.repo}`}
+            className="group rounded-lg border border-line bg-card/60 p-4 transition-colors hover:border-disk/40 hover:bg-disk/[0.04]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate font-mono text-sm text-cream">{r.repo}</span>
+              <StateBadge state={r.state} />
+            </div>
+            <div className="mt-2 flex items-center gap-1.5 text-xs text-faint">
+              <span className="truncate">
+                {r.language ? `${r.language} · ` : ""}opened {ago(r.lastOpenedAt)}
+              </span>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StateBadge({ state }: { state: YourRepo["state"] }) {
+  const [label, cls] = {
+    ready: ["ready", "bg-run/15 text-run"],
+    unbuilt: ["code only", "bg-amber-400/10 text-amber-300"],
+    warming: ["setting up…", "bg-white/5 text-stone-400"],
+    failed: ["setup failed", "bg-red-500/10 text-red-300"],
+    cold: ["cold", "bg-white/5 text-stone-400"],
+  }[state];
+  return <span className={`shrink-0 rounded px-2 py-0.5 text-[11px] ${cls}`}>{label}</span>;
+}
+
+function ago(iso: string): string {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86400)} d ago`;
 }
 
 function GallerySkeleton() {

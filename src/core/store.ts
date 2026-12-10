@@ -107,6 +107,7 @@ export interface LiveState {
 }
 
 const RECENT_SESSIONS = 2000;
+const USER_REPOS = 50;
 
 export const store = {
   // ---------- repos ----------
@@ -161,7 +162,25 @@ export const store = {
   // ---------- sessions (stats) ----------
   /** Record a new session (once). */
   async addSession(s: SessionRecord): Promise<void> {
-    await Promise.all([kv().set(`sess:${s.id}`, s), kv().rpush("sess:recent", s.id, Math.random() < 0.05 ? RECENT_SESSIONS : undefined)]);
+    await Promise.all([
+      kv().set(`sess:${s.id}`, s),
+      kv().rpush("sess:recent", s.id, Math.random() < 0.05 ? RECENT_SESSIONS : undefined),
+      s.user ? store.touchUserRepo(s.user, s.repo, s.startedAt) : null,
+    ]);
+  },
+
+  // ---------- each person's own repos (private to them: "Your repos" on the home page) ----------
+  /** Remember that this user opened this repo (most recent first, at most USER_REPOS). */
+  async touchUserRepo(user: string, repo: string, at = new Date().toISOString()): Promise<void> {
+    const cur = (await kv().get<Record<string, string>>(`urepos:${user}`)) ?? {};
+    cur[repo] = cur[repo] && cur[repo] > at ? cur[repo] : at;
+    const keep = Object.entries(cur).sort((a, b) => b[1].localeCompare(a[1])).slice(0, USER_REPOS);
+    await kv().set(`urepos:${user}`, Object.fromEntries(keep));
+  },
+  /** [repo, last opened] pairs, most recent first. */
+  async userRepos(user: string): Promise<[string, string][]> {
+    const cur = (await kv().get<Record<string, string>>(`urepos:${user}`)) ?? {};
+    return Object.entries(cur).sort((a, b) => b[1].localeCompare(a[1]));
   },
   putSession: (s: SessionRecord) => kv().set(`sess:${s.id}`, s).then(() => undefined),
   getSession: (id: string) => kv().get<SessionRecord>(`sess:${id}`).then((v) => v ?? undefined),

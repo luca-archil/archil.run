@@ -44,23 +44,32 @@ export async function repoView(ref: RepoRef) {
   return publicRepo(await store.getRepo(ref.key), ref.key, await isDiskWarming(ref.key));
 }
 
-const RECENT_LIMIT = 9;
 
 /** Curated repos first, then repos whose disk is ready (most recently set up first). */
 export async function galleryView() {
   const curated = loadGallery();
-  const seen = new Set(curated.map((g) => g.repo.toLowerCase()));
   const all = await store.listRepos();
   const byKey = new Map(all.map((r) => [r.key, r]));
-  const recent = all
-    .filter((r) => r.serverless?.status === "ready" && r.serverless.manifest && !seen.has(r.key))
-    .sort((a, b) => (b.serverless!.readyAt ?? "").localeCompare(a.serverless!.readyAt ?? ""))
-    .slice(0, RECENT_LIMIT)
-    .map((r): GalleryEntry & { recent: true } => {
-      const m = r.serverless!.manifest!;
-      return { repo: m.repo || r.key, stack: m.stack.split("-")[0], test: m.suggestedCommands[0] ?? "ls -la", approved: false, recent: true };
-    });
-  return [...curated, ...recent].map((g) => ({ ...g, ...publicRepo(byKey.get(g.repo.toLowerCase()), g.repo.toLowerCase(), false) }));
+  return curated.map((g) => ({ ...g, ...publicRepo(byKey.get(g.repo.toLowerCase()), g.repo.toLowerCase(), false) }));
+}
+
+/** The repos this person has opened, most recent first. Only ever shown to that person. */
+export async function yourReposView(user: string, limit = 12) {
+  const all = await store.userRepos(user);
+  const recs = await Promise.all(all.slice(0, limit * 2).map(([key]) => store.getRepo(key)));
+  // A repo with no record left (removed) isn't shown.
+  const opened = all.slice(0, limit * 2).map((o, i) => [o, recs[i]] as const).filter(([, r]) => r).slice(0, limit);
+  return opened.map(([[key, lastOpenedAt], r]) => {
+    const m = r?.serverless?.manifest;
+    const status = r?.serverless?.status ?? "cold";
+    return {
+      repo: m?.repo || key,
+      lastOpenedAt,
+      // ready: opens straight to a terminal; unbuilt: the code is there but setup failed; failed/cold: needs setting up again
+      state: status === "ready" ? (m && !m.installOk ? "unbuilt" : "ready") : status === "warming" ? "warming" : status === "failed" ? "failed" : "cold",
+      language: m?.language?.split(/[\s(,/]/)[0] || ({ node: "Node", python: "Python" } as Record<string, string>)[m?.stack?.split("-")[0] ?? ""] || "",
+    };
+  });
 }
 
 /** Live serverless numbers for /compare, from real sessions in the store. */
