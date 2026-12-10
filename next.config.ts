@@ -3,6 +3,17 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
+  // Repo pages mirror GitHub's URLs: github.com/<owner>/<repo> -> <this domain>/<owner>/<repo> (app/[owner]/[repo]).
+  async redirects() {
+    return [
+      // The old /gh/ prefix.
+      { source: "/gh/:owner/:repo/:rest*", destination: "/:owner/:repo", permanent: true },
+      // A whole GitHub URL pasted after the domain: /github.com/owner/repo/...
+      { source: "/github.com/:owner/:repo/:rest*", destination: "/:owner/:repo", permanent: false },
+      // Deeper GitHub paths (/tree/main/src, /blob/..., /issues) land on the repo page. Not for our own top-level paths.
+      { source: "/:owner((?!(?:api|_next|brand|gh|github\\.com)/)[^/]+)/:repo/:rest+", destination: "/:owner/:repo", permanent: false },
+    ];
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

@@ -104,7 +104,7 @@ async function Gallery() {
       {items.map((g) => (
         <Link
           key={g.repo}
-          href={`/gh/${g.repo}`}
+          href={`/${g.repo}`}
           className="group rounded-lg border border-line bg-card/60 p-4 transition-colors hover:border-disk/40 hover:bg-disk/[0.04]"
         >
           <div className="flex items-center justify-between gap-2">

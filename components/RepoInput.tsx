@@ -15,7 +15,7 @@ export function RepoInput() {
         e.preventDefault();
         const m = value.trim().match(RE);
         if (!m) return setErr("Paste a GitHub URL like github.com/owner/repo");
-        router.push(`/gh/${m[1]}/${m[2]}`);
+        router.push(`/${m[1]}/${m[2]}`);
       }}
       className="w-full max-w-2xl"
     >

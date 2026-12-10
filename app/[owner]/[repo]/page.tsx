@@ -9,7 +9,7 @@ import { ensureTour } from "@/src/core/tour";
 /** A refresh (new disk for new commits) may run after the page is sent. */
 export const maxDuration = 800;
 
-export default function RepoPage({ params }: PageProps<"/gh/[owner]/[repo]">) {
+export default function RepoPage({ params }: PageProps<"/[owner]/[repo]">) {
   return (
     <Suspense fallback={<div className="h-[calc(100vh-3.5rem)] animate-pulse bg-ink" />}>
       <RepoWorkspace params={params} />
@@ -17,7 +17,7 @@ export default function RepoPage({ params }: PageProps<"/gh/[owner]/[repo]">) {
   );
 }
 
-async function RepoWorkspace({ params }: { params: PageProps<"/gh/[owner]/[repo]">["params"] }) {
+async function RepoWorkspace({ params }: { params: PageProps<"/[owner]/[repo]">["params"] }) {
   await connection();
   const { owner, repo } = await params;
   try {

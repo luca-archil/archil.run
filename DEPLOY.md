@@ -47,7 +47,18 @@ GitHub → Settings → Developer settings → OAuth Apps → New:
 Import `luca-archil/archil.run` in the Vercel dashboard (Add New → Project), set the variables, deploy. Then open
 `/admin` signed in as an admin: "State" should show the state disk.
 
-## Operating it
+## Custom domain
+
+Repo pages mirror GitHub's URLs: `github.com/<owner>/<repo>` is `<your-domain>/<owner>/<repo>`, so swapping the
+domain in a GitHub URL opens that repo here. Deeper GitHub paths (`/tree/main/src`, `/blob/...`, `/issues`) and
+`<your-domain>/github.com/<owner>/<repo>` redirect to the repo page; old `/gh/<owner>/<repo>` links redirect too.
+
+1. Vercel → project → Settings → Domains → add the domain and set the DNS records it shows.
+2. Make it the primary domain, and set `archil-run.vercel.app` to redirect to it (same page).
+3. GitHub OAuth app: Homepage URL `https://<domain>`, callback `https://<domain>/api/auth/callback/github`.
+   An OAuth app has one callback, so sign-in then works only on the custom domain (hence step 2).
+
+
 
 - **Kill switch:** `/admin` → "Stop new sessions" (stored on the state disk; takes effect immediately).
   `KILL_SWITCH=true` sets the default.

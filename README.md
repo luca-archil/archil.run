@@ -82,7 +82,7 @@ Without `ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json`. Deploying: see [
 ## Layout
 
 ```
-app/                  pages (home, /gh/<owner>/<repo>, /compare, /stats, /admin) and API routes
+app/                  pages (home, /<owner>/<repo> mirroring github.com URLs, /compare, /stats, /admin) and API routes
 components/           Workspace (repo page), Terminal (xterm + line editor), workspace/ panels
 lib/                  types shared with the browser, server data access, API helpers
 src/core/             archil.ts (client + ownership guard), kv.ts + store.ts (state), manifest.ts (stack detection,

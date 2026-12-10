@@ -527,7 +527,7 @@ export function Workspace({ owner, repo, initial }: { owner: string; repo: strin
                 <p className="text-bad">{phase.message}</p>
                 {phase.signIn && (
                   <a
-                    href={`/api/auth/signin?callbackUrl=${encodeURIComponent(`/gh/${owner}/${repo}`)}`}
+                    href={`/api/auth/signin?callbackUrl=${encodeURIComponent(`/${owner}/${repo}`)}`}
                     className="mt-4 rounded-md bg-fg px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-stone-200"
                   >
                     Sign in with GitHub
