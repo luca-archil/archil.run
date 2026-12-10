@@ -615,7 +615,10 @@ function StartCard({ view, onStart, canStart, turnstile }: { view: RepoView; onS
               : "First visit: we set the repo up on an Archil disk once: clone, install, build (15 s to a few minutes)."}
         </p>
         {ready && m && setupNote(m) && (
-          <p className="mt-3 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-left text-xs leading-relaxed text-warn/90">{setupNote(m)}</p>
+          <p className="mt-3 rounded-md border border-warn/30 bg-warn/[0.06] px-3 py-2 text-left text-xs leading-relaxed text-warn/90">
+            {setupNote(m)}
+            {m.setupReason && <span className="mt-1 block text-warn">Why: {m.setupReason}</span>}
+          </p>
         )}
         <p className="mt-5 text-xs leading-relaxed text-faint">
           You&apos;ll run someone else&apos;s code in a throwaway environment. Don&apos;t paste secrets. Your changes are private to you and deleted when you leave.
@@ -712,6 +715,7 @@ function SetupBanner({ m }: { m: NonNullable<RepoView["serverless"]>["manifest"]
       <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
         <p>{note}</p>
+        {m.setupReason && <p className="mt-1 text-warn">Why: {m.setupReason}</p>}
         {m.setupError && <pre className="mt-1.5 overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11px] text-warn/75">{m.setupError}</pre>}
       </div>
       <button onClick={() => setOpen(false)} aria-label="Dismiss" className="-m-1 size-6 shrink-0 cursor-pointer rounded p-1 text-warn/70 transition-colors hover:bg-warn/10 hover:text-warn">

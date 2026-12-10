@@ -15,6 +15,8 @@ export interface Manifest {
   setupSummary?: string;
   /** Why the install/build failed: the key error lines from its log (or a timeout). Absent when it succeeded. */
   setupError?: string;
+  /** Claude's one- or two-sentence explanation of why the build failed, for visitors. */
+  setupReason?: string;
   language?: string;
   setupAttempts?: number;
   repo: string;

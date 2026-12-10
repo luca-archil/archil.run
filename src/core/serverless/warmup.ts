@@ -223,6 +223,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
 
     /** Claude reads how the project builds and writes the setup; failures go back to it (setup-agent.ts). */
     let setupError: string | undefined;
+    let setupReason: string | undefined; // Claude's plain-English diagnosis after its last failed attempt
     let timeoutUsed = INSTALL_TIMEOUT_SEC;
     const claudeSetup = async (why: string) => {
       const deadline = Date.now() + WARM_BUDGET_MS - (performance.now() - t0); // wall clock, as setup-agent compares
@@ -241,6 +242,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         installMs = res.attempts.reduce((n, a) => n + a.ms, 0);
         installOk = fin.ok;
         setupError = fin.ok || !fin.plan.feasible ? undefined : failureReason(fin.log, fin.exitCode, timeoutUsed);
+        setupReason = fin.ok ? undefined : res.diagnosis;
         if (!fin.ok) throw new Error(fin.plan.feasible ? `Setup failed after ${res.attempts.length} attempt(s); see the install log` : `Can't run here: ${fin.plan.reason}`);
       }, () => `${agent?.language ?? ""}${agent && agent.attempts > 1 ? `, ${agent.attempts} attempts` : ""}`).catch((e) => {
         // Still serve the code without a build (labelled in the UI).
@@ -297,6 +299,7 @@ async function run(ref: RepoRef, report: (s: DiskWarmupStep) => void, gallery: b
         setupBy: agent ? "claude" : "recipe",
         setupSummary: agent?.summary,
         setupError: installOk ? undefined : setupError,
+        setupReason: installOk ? undefined : setupReason,
         language: agent?.language,
         setupAttempts: agent?.attempts,
         createdAt: new Date().toISOString(),
