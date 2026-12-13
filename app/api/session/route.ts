@@ -4,6 +4,7 @@ import { errorResponse, ndjson, readJson, requireViewer } from "@/lib/api";
 import { verifyTurnstile } from "@/lib/turnstile";
 import { parseRepo } from "@/src/core/github";
 import { AdmissionError, admitSession } from "@/src/core/limits";
+import { clearRetry, grantRetry, passBotCheck } from "@/src/core/retry-grant";
 import { maybeSweep, startSession } from "@/src/core/serverless/session";
 import { ensureTour } from "@/src/core/tour";
 import { loadGallery } from "@/src/core/views";
@@ -27,18 +28,27 @@ export async function POST(request: Request) {
   } catch {
     return Response.json({ error: "That isn't a GitHub repo." }, { status: 400 });
   }
-  // Busy retries come from a browser that already passed the bot check (tokens are single-use).
-  if (!body.retry) {
+  // Busy retries skip Turnstile (tokens are single-use) only with the grant the server gave on the busy answer.
+  const retry = body.retry === true;
+  const verify = async () => {
     const h = await headers();
     const ip = h.get("x-real-ip") ?? h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
-    if (!(await verifyTurnstile(body.turnstile, ip))) return Response.json({ error: "Bot check failed. Reload and try again." }, { status: 403 });
+    return verifyTurnstile(body.turnstile, ip);
+  };
+  if (!(await passBotCheck({ user: v.id, repo: ref.key, retry, verify }))) {
+    return Response.json({ error: "Bot check failed. Reload and try again." }, { status: 403 });
   }
   try {
     await admitSession(v.id);
   } catch (e) {
-    if (e instanceof AdmissionError) return Response.json({ error: e.message, busy: e.busy }, { status: 429 });
+    if (e instanceof AdmissionError) {
+      if (e.busy) await grantRetry(v.id, ref.key);
+      else if (retry) await clearRetry(v.id, ref.key);
+      return Response.json({ error: e.message, busy: e.busy }, { status: 429 });
+    }
     return errorResponse(e);
   }
+  if (retry) await clearRetry(v.id, ref.key);
 
   const gallery = loadGallery().some((g) => g.repo.toLowerCase() === ref.key);
   after(async () => {
