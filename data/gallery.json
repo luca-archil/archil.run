@@ -1,5 +1,5 @@
 {
-  "_comment": "Curated repos shown first on the home page. `npm run gallery:check` warms each one and runs its test command.",
+  "_comment": "Curated repos shown on the home page, after a signed-in visitor's own repos. Each entry's `test` is a command expected to work in that repo; the app doesn't run it.",
   "repos": [
     {
       "repo": "textualize/rich",
