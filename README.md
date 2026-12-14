@@ -49,7 +49,7 @@ Nothing runs between commands.
   `cd`, `export` and aliases there between VMs. It's deleted when the session ends.
 - Terminal in ~0.1 s; ~0.3 s of VM start per command; costs nothing while you read.
 - Typing into a running command works (REPLs, prompts, Ctrl-C).
-- Limits: 5 minutes per command, no servers or open ports, no background processes, no tab completion.
+- Limits: 280 s (4 min 40 s) per command, no servers or open ports, no background processes, no tab completion.
 
 `/compare` explains why archil.run runs serverless instead of a long-running sandbox per visitor, with live medians.
 
@@ -61,6 +61,9 @@ Nothing runs between commands.
 | Start a session (warm-up if needed, create the visitor's disk) | `POST /api/session`, streams NDJSON events |
 | Run a command | `POST /api/session/:id/run`, one exec per request, streams output + events |
 | Keystrokes while a command runs | `POST /api/session/:id/input` → a queue on the state disk that the running request polls every 250 ms (streamed execs can't be reattached from another request) |
+| Ask Claude | `POST /api/session/:id/ask`, streams NDJSON (answer lines, plus output and events of the commands it runs) |
+| Other session calls | `/api/session/:id/diff`, `/install-log`, `/skip`, `/end` (the browser calls `/end` when the tab closes) |
+| Background refresh after new commits | `/api/repo/:owner/:repo` |
 | Line editor (history, ←/→) | In the browser (`components/Terminal.tsx`) |
 | State: ownership records, repos, sessions | Objects on an Archil disk of our own (`ar-state-…`, `src/core/kv.ts`); a JSON file in `.data/` if unset |
 | Idle/time limits, orphan cleanup | Vercel Cron every minute → `/api/cron/sweep`; the browser also ends the session on close |
@@ -76,41 +79,53 @@ short-lived exec VMs. It only deletes disks whose IDs it recorded when it create
 (`ar-` prefix) against the record (`src/core/archil.ts`). The records themselves live on the state disk, which the
 guard refuses to delete. It never lists disks to choose what to act on; every cleanup
 works from its own records. The Archil API key stays on the server (never in the browser or a VM). Visitor code runs as
-an unprivileged user, the repo disk is mounted read-only (enforced even against root in the VM), and egress is limited to
-package registries and git hosts.
+an unprivileged user, and the repo disk is mounted read-only (enforced even against root in the VM).
+
+Egress: visitor commands, the clone and install, and the checks of proposed tour commands run with an allowlist
+(`src/core/network.ts`): package registries, git hosts, official toolchain download hosts, and Ubuntu/Debian mirrors.
+That is the default, `EGRESS_POLICY=strict`. `EGRESS_POLICY=open` removes the allowlist, so those VMs have
+unrestricted egress. Short internal execs that only read the disks (repo inspection, warm-up metadata, setup context)
+pass no policy, so they get the Archil default.
 
 ## Run locally
 
 ```sh
-. ~/.nvm/nvm.sh                      # Node 22+
+. ~/.nvm/nvm.sh                      # Node 22.9+ (the scripts use --env-file-if-exists)
 cp .env.example .env                 # ARCHIL_API_KEY, ARCHIL_REGION (+ optional keys)
 npm install
 npm run dev                          # http://localhost:3000
 ```
 
 Without GitHub OAuth keys the app runs in dev mode (no sign-in); in production it refuses sessions until they're set.
-Without `ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json`. Deploying: see [DEPLOY.md](DEPLOY.md).
+Without `ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json` (`DATA_DIR` changes the folder). To try a repo's
+`.archil.json` before it is committed, set `DEV_ARCHIL_CONFIG="owner/repo:/path/to/file.json"` (local dev only).
+Claude setup and tours accept `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`; Ask Claude needs `ANTHROPIC_API_KEY`.
+`.env.example` lists the main variables. Every limit and its default is in `src/core/config.ts` (Ask Claude's
+in `src/core/serverless/assistant.ts`). Deploying: see [DEPLOY.md](DEPLOY.md).
 
 ## Scripts
 
 | | |
 |---|---|
-| `npm run tour:e2e -- <owner/repo>` | Against the running app: start a session, run every tour step, diff, install log, typed input, Ctrl-C, end |
-| `npm run sweep -- [--out f.json] owner/repo …` | Compatibility sweep: set up each repo and run its tour (`--cleanup` retires their disks) |
+| `npm run tour:e2e -- <owner/repo>` | Against the running app at `APP_URL` (default `http://localhost:3000`), in dev mode with GitHub sign-in and Turnstile (`TURNSTILE_SECRET_KEY`) not configured, since it starts sessions without signing in or a bot-check token: start a session, run every tour step, diff, install log, typed input, Ctrl-C, end |
+| `npm run sweep -- [--out f.json] [--concurrency N] owner/repo …` | Compatibility sweep: set up each repo and run its tour through `tour:e2e`, so the app must be running at `APP_URL`, set up as for `tour:e2e`. Writes `sweep.json` by default; 3 repos at a time by default (`--cleanup` retires their disks) |
 | `npm run disk:peek -- <owner/repo> ["cmd"]` | Read-only look at one of our repo disks |
 | `npm run state:create` | Create the state disk (once); prints `ARCHIL_STATE_DISK_ID` |
 | `npm run import-state [-- path]` | One-time import of the old orchestrator's `.data/state.json` into the current store |
 | `npm test` | Unit tests |
+| `npm run typecheck` | TypeScript check. It needs Next's generated route types (`RouteContext`, `LayoutProps`); if it reports them missing, run `npx next typegen` first |
+| `npm run build` | Production build |
 
 ## Layout
 
 ```
-app/                  pages (home, /<owner>/<repo> mirroring github.com URLs, /compare, /stats, /admin) and API routes
+app/                  pages (home with "Your repos" and the gallery, /<owner>/<repo> mirroring github.com URLs, /compare, /stats, /admin) and API routes
 components/           Workspace (repo page), Terminal (xterm + line editor), workspace/ panels
 lib/                  types shared with the browser, server data access, API helpers
-src/core/             archil.ts (client + ownership guard), kv.ts + store.ts (state), manifest.ts (stack detection,
-                      install plans), tour.ts (Claude tours), refresh.ts, limits.ts, views.ts, markers.ts, network.ts
+src/core/             archil.ts (client + ownership guard), config.ts (env limits), kv.ts + store.ts (state),
+                      manifest.ts (stack detection, install plans), tour.ts (Claude tours), github.ts, events.ts,
+                      refresh.ts, limits.ts, views.ts, markers.ts, network.ts
 src/core/serverless/  warmup.ts (repo disk setup), setup-agent.ts (Claude-written setup), session.ts (sessions, commands,
-                      sweep), scripts.ts (in-VM shell)
-data/                 gallery.json (curated repos shown first on the home page)
+                      sweep), scripts.ts (in-VM shell), assistant.ts (Ask Claude), verify.ts (checks proposed commands)
+data/                 gallery.json (curated repos shown on the home page, after a signed-in visitor's own repos)
 ```
