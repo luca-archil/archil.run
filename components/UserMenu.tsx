@@ -11,7 +11,7 @@ export async function UserMenu() {
         </Link>
       )}
       {!authConfigured ? (
-        <span className="rounded bg-amber-500/10 px-2 py-0.5 text-amber-300/80">dev mode · no sign-in</span>
+        <span className="rounded bg-amber-500/10 px-2 py-0.5 text-amber-300/80">{v?.dev ? "dev mode · no sign-in" : "sign-in not configured"}</span>
       ) : v ? (
         <form
           action={async () => {

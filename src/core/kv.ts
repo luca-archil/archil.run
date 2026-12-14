@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Disk } from "disk";
+import { stateTarget } from "./state-target";
 
 export interface KV {
   get<T>(key: string): Promise<T | null>;
@@ -312,8 +313,9 @@ export const kvOnDisk = (d: Disk) => diskKV(async () => d);
 
 export function kv(): KV {
   if (!g.__archilRunKV) {
-    const id = stateDiskId();
-    if (id) {
+    const target = stateTarget();
+    if (target === "disk") {
+      const id = stateDiskId();
       let disk: Promise<Disk> | undefined;
       // Lazy import: archil.ts imports the store, which imports this file.
       const load = () =>
@@ -324,7 +326,7 @@ export function kv(): KV {
             throw e;
           });
       g.__archilRunKV = diskKV(() => (disk ??= load()));
-    } else if (process.env.VERCEL) throw new Error("Set ARCHIL_STATE_DISK_ID (state can't live on Vercel's filesystem). See DEPLOY.md.");
+    } else if (target === "invalid") throw new Error("Set ARCHIL_STATE_DISK_ID (state can't live on Vercel's filesystem). See DEPLOY.md.");
     else g.__archilRunKV = fileKV(process.env.DATA_DIR || ".data");
   }
   return g.__archilRunKV;

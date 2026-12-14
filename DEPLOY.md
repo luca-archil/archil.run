@@ -6,12 +6,15 @@ so there is no database to provision.
 ## 1. State disk
 
 Already created: `ar-state-nyw277`, ID `dsk-00000000001c8fa6`, holding the records of every disk archil.run created
-(imported from the old orchestrator). Use the same ID in production so local dev and the site share one set of records.
-(Starting fresh elsewhere: `npm run state:create`.)
+(imported from the old orchestrator). This is **production's** state disk: set it only in Vercel's Production
+environment. (Starting fresh elsewhere: `npm run state:create`.)
 
-Local dev and production then share sessions and limits too. That's fine for a demo; if you want them separate later,
-create a second state disk for dev, but then only ONE of them may hold the repo disks' records, or a refresh in one
-would delete a disk the other still uses.
+**Dev instances must use isolated state, never the production disk.** Leave `ARCHIL_STATE_DISK_ID` unset locally (state
+then lives in `.data/kv.json`), or create a separate state disk for dev. Don't import production's records into it:
+only one state may hold a repo disk's record, or a refresh in one would delete a disk the other still uses.
+A dev instance on production state would run unreviewed code against live sessions and records. Without full GitHub
+sign-in, any instance with `ARCHIL_STATE_DISK_ID` set refuses the anonymous "dev" user (no sessions, no admin), so the
+no-sign-in dev mode only works with local-file state.
 
 ## 2. GitHub OAuth app
 

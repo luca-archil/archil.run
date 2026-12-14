@@ -88,8 +88,10 @@ npm install
 npm run dev                          # http://localhost:3000
 ```
 
-Without GitHub OAuth keys the app runs in dev mode (no sign-in); in production it refuses sessions until they're set.
-Without `ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json`. Deploying: see [DEPLOY.md](DEPLOY.md).
+Without GitHub OAuth keys the app runs in dev mode (no sign-in), but only with local state: without
+`ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json`. With a state disk set, or in production, it refuses sessions and
+admin until sign-in is configured. Never point a dev instance at the production state disk. `npm run dev` listens on
+127.0.0.1 only. Deploying: see [DEPLOY.md](DEPLOY.md).
 
 ## Scripts
 
