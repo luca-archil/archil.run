@@ -7,15 +7,17 @@ import { RETRY_GRANT_SEC, RETRY_WINDOW_SEC, gateSession } from "../src/core/retr
 function memKV() {
   let t = 1_000_000;
   const m = new Map<string, { v: unknown; e?: number }>();
+  /** Expired entries read as absent but stay stored, like on the disk KV. */
   const live = (k: string) => {
     const x = m.get(k);
-    if (x && x.e !== undefined && x.e <= t) m.delete(k);
-    return m.get(k);
+    return x && (x.e === undefined || x.e > t) ? x : undefined;
   };
   const db = {
     now: () => t,
     tick: (sec: number) => void (t += sec * 1000),
     keys: (prefix: string) => [...m.keys()].filter((k) => k.startsWith(prefix) && live(k)),
+    /** Objects physically stored, expired or not. */
+    stored: () => m.size,
     failDel: false,
     failSet: false,
     get: async <T>(k: string) => ((await Promise.resolve(), live(k)?.v as T) ?? null),
@@ -63,14 +65,14 @@ test("a client retry flag alone does not skip the Turnstile check", async () => 
   assert.deepEqual(r.calls, { verify: 1, admit: 0 });
 });
 
-test("a busy answer after Turnstile issues a grant; a retry claims it without Turnstile", async () => {
+test("a busy answer after Turnstile issues a grant; a retry claims it without Turnstile, once", async () => {
   const db = memKV();
   assert.equal((await req(db, { turnstile: true, admit: busy }).run).t, "refused");
   assert.equal(grants(db), 1);
   const r = req(db, { retry: true });
   assert.equal((await r.run).t, "admitted");
   assert.deepEqual(r.calls, { verify: 0, admit: 1 });
-  assert.equal(grants(db), 0);
+  assert.equal((await req(db, { retry: true }).run).t, "bot_check_failed", "the claimed grant is dead");
 });
 
 test("a grant is bound to the viewer and the repo", async () => {
@@ -90,16 +92,6 @@ test("a grant is single use, even for concurrent retries", async () => {
   assert.equal(rs.reduce((n, r) => n + r.calls.admit, 0), 1, "only the claimer is charged");
 });
 
-test("a claimed grant can't be reused even if deleting it fails, and the admitted session still starts", async () => {
-  const db = memKV();
-  await req(db, { turnstile: true, admit: busy }).run;
-  db.failDel = true;
-  const r = req(db, { retry: true });
-  assert.equal((await r.run).t, "admitted");
-  assert.equal(r.calls.admit, 1);
-  assert.equal((await req(db, { retry: true }).run).t, "bot_check_failed");
-});
-
 test("grant storage errors are thrown before admission charges quota", async () => {
   const db = memKV();
   await req(db, { turnstile: true, admit: busy }).run;
@@ -107,6 +99,13 @@ test("grant storage errors are thrown before admission charges quota", async () 
   const r = req(db, { retry: true });
   await assert.rejects(r.run, /disk unavailable/);
   assert.equal(r.calls.admit, 0);
+});
+
+test("a delete error while issuing a busy grant is thrown (busy answers charge no quota)", async () => {
+  const db = memKV();
+  await req(db, { turnstile: true, admit: busy }).run;
+  db.failDel = true;
+  await assert.rejects(req(db, { retry: true, admit: busy }).run, /disk unavailable/);
 });
 
 test("failed verification and non-busy refusals never issue a grant", async () => {
@@ -119,14 +118,44 @@ test("failed verification and non-busy refusals never issue a grant", async () =
   assert.equal(grants(db), 0);
 });
 
-test("a final answer drops an outstanding grant, including for a fresh Turnstile pass", async () => {
+test("a final answer doesn't remove a grant another request just got on a busy answer", async () => {
+  const db = memKV();
+  // A (fresh pass) is admitted while B (fresh pass) is told busy in the middle of A's admission.
+  let bDone!: Promise<unknown>;
+  const a = req(db, { turnstile: true, admit: async () => void (await (bDone = req(db, { turnstile: true, admit: busy }).run)) });
+  assert.equal((await a.run).t, "admitted");
+  await bDone;
+  // A2 gets in by claiming B's grant, while C (fresh pass) is told busy in the middle of A2's admission.
+  let cDone!: Promise<unknown>;
+  const a2 = req(db, { retry: true, admit: async () => void (await (cDone = req(db, { turnstile: true, admit: busy }).run)) });
+  assert.equal((await a2.run).t, "admitted", "B's busy grant survived A's final answer");
+  await cDone;
+  assert.equal((await req(db, { retry: true }).run).t, "admitted", "C's busy grant survived A2's final answer");
+});
+
+test("a retry that read a grant since replaced can't use it, and doesn't block the new one", async () => {
   const db = memKV();
   await req(db, { turnstile: true, admit: busy }).run;
-  assert.equal((await req(db, { turnstile: true }).run).t, "admitted");
-  assert.equal(grants(db), 0);
+  const old = await db.get<unknown>(db.keys("retrygrant:")[0]);
+  // C claims the grant and is told busy again: a new grant replaces it and the claim is released.
+  await req(db, { retry: true, admit: busy }).run;
+  // R read the old grant before all that (a stale first read).
+  let first = true;
+  const stale = { ...db, get: async <T>(k: string) => (k.startsWith("retrygrant:") && first ? ((first = false), old as T) : db.get<T>(k)) };
+  const r = await gateSession({ user: "u1", repo: "a/b", retry: true, verify: async () => false, admit: ok, db: stale, now: db.now });
+  assert.equal(r.t, "bot_check_failed");
+  assert.equal((await req(db, { retry: true }).run).t, "admitted", "the new grant is still claimable");
+});
+
+test("storage stays bounded: two objects per viewer and repo, however long the busy polling", async () => {
+  const db = memKV();
   await req(db, { turnstile: true, admit: busy }).run;
-  await req(db, { retry: true, admit: capped }).run;
-  assert.equal(grants(db), 0);
+  for (let i = 0; i < 100; i++) {
+    db.tick(5);
+    await req(db, { retry: true, admit: busy }).run;
+  }
+  await req(db, { retry: true }).run;
+  assert.ok(db.stored() <= 2, `${db.stored()} objects stored`);
 });
 
 test("a grant expires RETRY_GRANT_SEC after it was issued", async () => {

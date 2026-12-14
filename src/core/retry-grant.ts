@@ -4,14 +4,22 @@
  * retry grant for that viewer and repo; only a retry that claims that grant may skip Turnstile. The client's
  * `retry` flag alone never does.
  *
- * Lifecycle:
- * - Issued only on a busy answer to a request that passed the gate (Turnstile, or a claimed grant).
- * - Single use: a retry claims the grant's id with `set nx` (the KV's lock, which picks one winner across
- *   instances), so concurrent retries on one grant get one pass; the others fall back to Turnstile.
- * - Each grant expires RETRY_GRANT_SEC after it was issued (idle limit), and a chain of busy retries ends
- *   RETRY_WINDOW_SEC after the Turnstile pass that started it (absolute limit); after that the viewer reloads.
- * - Dropped (best effort) on any final admission answer. A claimed grant is dead even if that drop fails.
- * - The claim happens before admission charges the daily quota; grant I/O errors throw (the route answers JSON).
+ * Storage: two keys per viewer and repo, so nothing piles up on the state disk.
+ * - `retrygrant:` the current grant {id, until, exp}. Every busy answer to a request that passed the gate (Turnstile,
+ *   or a claimed grant) writes a new one with a new id.
+ * - `retryclaim:` a lock (`set nx`, which picks one winner across instances) naming the grant id it consumed.
+ *
+ * Single use: a retry reads the grant, takes the claim lock, then re-reads the grant. It passes only if the grant
+ * still has the same id. The claim is held until that grant would have expired, so the grant is dead once claimed.
+ * Whoever writes a new grant then releases the claim, so the new grant can be claimed. A stale reader that takes the
+ * released lock for an old id fails the re-read, and releases the lock again.
+ *
+ * Final answers (admitted, or refused for good) don't touch the grant, which may belong to another of the viewer's
+ * requests. A claimed grant is dead anyway, and an unclaimed one expires within RETRY_GRANT_SEC.
+ *
+ * Lifetime: each grant lives RETRY_GRANT_SEC (idle limit). A chain of busy retries ends RETRY_WINDOW_SEC after the
+ * Turnstile pass that started it (absolute limit), and after that the viewer reloads.
+ * The claim happens before admission charges the daily quota. Grant I/O errors throw, and the route answers with JSON.
  */
 import { kv, type KV } from "./kv";
 import { AdmissionError } from "./limits";
@@ -26,9 +34,11 @@ interface Grant {
   id: string;
   /** End of the retry window (ms). */
   until: number;
+  /** When this grant expires (ms). */
+  exp: number;
 }
 const grantKey = (user: string, repo: string) => `retrygrant:${user}:${repo}`;
-const claimKey = (user: string, repo: string, id: string) => `retryclaim:${user}:${repo}:${id}`;
+const claimKey = (user: string, repo: string) => `retryclaim:${user}:${repo}`;
 const newId = () => crypto.randomUUID();
 
 export type GateResult = { t: "bot_check_failed" } | { t: "refused"; error: AdmissionError } | { t: "admitted" };
@@ -48,36 +58,34 @@ export async function gateSession(a: {
 }): Promise<GateResult> {
   const db = a.db ?? kv();
   const now = a.now ?? Date.now;
-  const until = await passBotCheck(db, a.user, a.repo, a.retry, a.verify, now);
+  const until = (a.retry ? await claimGrant(db, a.user, a.repo, now) : null) ?? ((await a.verify()) ? now() + RETRY_WINDOW_SEC * 1000 : null);
   if (until === null) return { t: "bot_check_failed" };
   try {
     await a.admit();
   } catch (e) {
     if (!(e instanceof AdmissionError)) throw e;
     if (e.busy) await issueGrant(db, a.user, a.repo, until, now());
-    else await dropGrant(db, a.user, a.repo);
     return { t: "refused", error: e };
   }
-  await dropGrant(db, a.user, a.repo);
   return { t: "admitted" };
 }
 
-/** The end of the retry window this request may continue, or null if it failed the bot check. */
-async function passBotCheck(db: GrantKV, user: string, repo: string, retry: boolean, verify: () => Promise<boolean>, now: () => number) {
-  if (retry) {
-    const g = await db.get<Grant>(grantKey(user, repo));
-    const left = g ? g.until - now() : 0;
-    if (g && left > 0 && (await db.set(claimKey(user, repo, g.id), 1, { nx: true, exSec: Math.ceil(left / 1000) }))) return g.until;
-  }
-  return (await verify()) ? now() + RETRY_WINDOW_SEC * 1000 : null;
+/** Claim the current grant: the end of its retry window, or null if there's none or another request got it. */
+async function claimGrant(db: GrantKV, user: string, repo: string, now: () => number): Promise<number | null> {
+  const g = await db.get<Grant>(grantKey(user, repo));
+  if (!g || g.until <= now() || g.exp <= now()) return null;
+  // Hold the claim until this grant would have expired anyway (+1 s), so it can't be claimed twice.
+  const holdSec = Math.ceil((g.exp - now()) / 1000) + 1;
+  if (!(await db.set(claimKey(user, repo), g.id, { nx: true, exSec: holdSec }))) return null;
+  if ((await db.get<Grant>(grantKey(user, repo)))?.id === g.id) return g.until;
+  await db.del(claimKey(user, repo)); // we read an old grant: let the current one be claimed
+  return null;
 }
 
+/** Busy answer: a new grant (new id) for the same retry window, then release the claim so it can be taken. */
 async function issueGrant(db: GrantKV, user: string, repo: string, until: number, now: number) {
-  const left = Math.min(RETRY_GRANT_SEC, Math.floor((until - now) / 1000));
-  if (left > 0) await db.set(grantKey(user, repo), { id: newId(), until } satisfies Grant, { exSec: left });
-}
-
-/** Tidy-up only (a claimed grant can't be reused), so a storage error here must not fail an admitted session. */
-async function dropGrant(db: GrantKV, user: string, repo: string) {
-  await db.del(grantKey(user, repo)).catch(() => {});
+  const sec = Math.min(RETRY_GRANT_SEC, Math.floor((until - now) / 1000));
+  if (sec <= 0) return;
+  await db.set(grantKey(user, repo), { id: newId(), until, exp: now + sec * 1000 } satisfies Grant, { exSec: sec });
+  await db.del(claimKey(user, repo));
 }
