@@ -79,9 +79,13 @@ short-lived exec VMs. It only deletes disks whose IDs it recorded when it create
 (`ar-` prefix) against the record (`src/core/archil.ts`). The records themselves live on the state disk, which the
 guard refuses to delete. It never lists disks to choose what to act on; every cleanup
 works from its own records. The Archil API key stays on the server (never in the browser or a VM). Visitor code runs as
-an unprivileged user, the repo disk is mounted read-only (enforced even against root in the VM), and egress is limited to
-package registries and git hosts. That limit is the default, `EGRESS_POLICY=strict`. `EGRESS_POLICY=open` means
-unrestricted egress from every VM.
+an unprivileged user, and the repo disk is mounted read-only (enforced even against root in the VM).
+
+Egress: visitor commands, the clone and install, and the checks of proposed tour commands run with an allowlist
+(`src/core/network.ts`): package registries, git hosts, official toolchain download hosts, and Ubuntu/Debian mirrors.
+That is the default, `EGRESS_POLICY=strict`. `EGRESS_POLICY=open` removes the allowlist, so those VMs have
+unrestricted egress. Short internal execs that only read the disks (repo inspection, warm-up metadata, setup context)
+pass no policy, so they get the Archil default.
 
 ## Run locally
 
@@ -96,19 +100,20 @@ Without GitHub OAuth keys the app runs in dev mode (no sign-in); in production i
 Without `ARCHIL_STATE_DISK_ID`, state lives in `.data/kv.json` (`DATA_DIR` changes the folder). To try a repo's
 `.archil.json` before it is committed, set `DEV_ARCHIL_CONFIG="owner/repo:/path/to/file.json"` (local dev only).
 Claude setup and tours accept `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`; Ask Claude needs `ANTHROPIC_API_KEY`.
-Every env variable is listed in `.env.example`. Deploying: see [DEPLOY.md](DEPLOY.md).
+`.env.example` lists the main variables. Every limit and its default is in `src/core/config.ts` (Ask Claude's
+in `src/core/serverless/assistant.ts`). Deploying: see [DEPLOY.md](DEPLOY.md).
 
 ## Scripts
 
 | | |
 |---|---|
-| `npm run tour:e2e -- <owner/repo>` | Against the running app at `APP_URL` (default `http://localhost:3000`), in dev mode with GitHub sign-in not configured: start a session, run every tour step, diff, install log, typed input, Ctrl-C, end |
-| `npm run sweep -- [--out f.json] [--concurrency N] owner/repo …` | Compatibility sweep: set up each repo and run its tour through `tour:e2e`, so the app must be running at `APP_URL`. Writes `sweep.json` by default; 3 repos at a time by default (`--cleanup` retires their disks) |
+| `npm run tour:e2e -- <owner/repo>` | Against the running app at `APP_URL` (default `http://localhost:3000`), in dev mode with GitHub sign-in and Turnstile (`TURNSTILE_SECRET_KEY`) not configured, since it starts sessions without signing in or a bot-check token: start a session, run every tour step, diff, install log, typed input, Ctrl-C, end |
+| `npm run sweep -- [--out f.json] [--concurrency N] owner/repo …` | Compatibility sweep: set up each repo and run its tour through `tour:e2e`, so the app must be running at `APP_URL`, set up as for `tour:e2e`. Writes `sweep.json` by default; 3 repos at a time by default (`--cleanup` retires their disks) |
 | `npm run disk:peek -- <owner/repo> ["cmd"]` | Read-only look at one of our repo disks |
 | `npm run state:create` | Create the state disk (once); prints `ARCHIL_STATE_DISK_ID` |
 | `npm run import-state [-- path]` | One-time import of the old orchestrator's `.data/state.json` into the current store |
 | `npm test` | Unit tests |
-| `npm run typecheck` | TypeScript check (`tsc --noEmit`). It needs Next's generated route types (`RouteContext`, `LayoutProps`); on a fresh clone, run `npx next typegen` or `npm run build` first if it reports them missing |
+| `npm run typecheck` | TypeScript check. It needs Next's generated route types (`RouteContext`, `LayoutProps`); if it reports them missing, run `npx next typegen` first |
 | `npm run build` | Production build |
 
 ## Layout

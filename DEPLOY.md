@@ -30,10 +30,10 @@ GitHub → Settings → Developer settings → OAuth Apps → New:
 | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | From the OAuth app |
 | `ADMIN_GITHUB_LOGINS` | Your GitHub login(s), comma-separated |
 | `CRON_SECRET` | `openssl rand -hex 32` (Vercel sends it to the cron route) |
-| `ANTHROPIC_API_KEY` | Claude sets up every repo that isn't plain Node or Python, writes the tours, and answers Ask Claude. Without it, those repos are only cloned. Setup and tours also accept `ANTHROPIC_AUTH_TOKEN`; Ask Claude does not |
+| `ANTHROPIC_API_KEY` | Claude is the fallback setup: for repos no built-in recipe matches, and when a built-in or `.archil.json` setup fails. It also writes the tours and answers Ask Claude. Built-in and `.archil.json` setups run without it. Without it, unmatched repos are only cloned and tours are heuristic. `ANTHROPIC_AUTH_TOKEN` also works for setup and tours; Ask Claude needs `ANTHROPIC_API_KEY` |
 | `GITHUB_TOKEN` | Optional: higher GitHub API limits |
 | `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | Optional bot check |
-| `EGRESS_POLICY` | `strict` (default): VMs reach only package registries and git hosts. `open`: unrestricted egress |
+| `EGRESS_POLICY` | `strict` (default): visitor commands, clone/install and tour checks reach only the allowlist in `src/core/network.ts` (package registries, git hosts, toolchain hosts, Ubuntu/Debian mirrors). `open`: unrestricted egress for those VMs. Read-only internal execs pass no policy either way |
 
 ## 4. Plan settings
 
