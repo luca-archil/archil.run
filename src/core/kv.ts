@@ -18,6 +18,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Disk } from "disk";
+import { stateBinding } from "./state-target";
 
 export interface KV {
   get<T>(key: string): Promise<T | null>;
@@ -304,16 +305,16 @@ function fileKV(dir: string): KV {
 
 const g = globalThis as unknown as { __archilRunKV?: KV };
 
-/** Our state disk's ID (production). The deletion guard refuses it. */
-export const stateDiskId = () => process.env.ARCHIL_STATE_DISK_ID ?? "";
+/** Our state disk's ID (production), as bound for this process. The deletion guard refuses it. */
+export const stateDiskId = () => stateBinding().diskId;
 
 /** For tests and the probe: a KV on any disk handle. */
 export const kvOnDisk = (d: Disk) => diskKV(async () => d);
 
 export function kv(): KV {
   if (!g.__archilRunKV) {
-    const id = stateDiskId();
-    if (id) {
+    const { target, diskId: id } = stateBinding();
+    if (target === "disk") {
       let disk: Promise<Disk> | undefined;
       // Lazy import: archil.ts imports the store, which imports this file.
       const load = () =>
@@ -324,7 +325,7 @@ export function kv(): KV {
             throw e;
           });
       g.__archilRunKV = diskKV(() => (disk ??= load()));
-    } else if (process.env.VERCEL) throw new Error("Set ARCHIL_STATE_DISK_ID (state can't live on Vercel's filesystem). See DEPLOY.md.");
+    } else if (target === "invalid") throw new Error("Set ARCHIL_STATE_DISK_ID (state can't live on Vercel's filesystem). See DEPLOY.md.");
     else g.__archilRunKV = fileKV(process.env.DATA_DIR || ".data");
   }
   return g.__archilRunKV;

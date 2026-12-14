@@ -13,6 +13,10 @@ Local dev and production then share sessions and limits too. That's fine for a d
 create a second state disk for dev, but then only ONE of them may hold the repo disks' records, or a refresh in one
 would delete a disk the other still uses.
 
+**Dev instances must use isolated state, never the production disk:** leave `ARCHIL_STATE_DISK_ID` unset locally (state
+then lives in `.data/kv.json`) or use a separate dev state disk. Without full GitHub sign-in, an instance with a state
+disk set refuses the anonymous "dev" user (no sessions, no admin).
+
 ## 2. GitHub OAuth app
 
 GitHub → Settings → Developer settings → OAuth Apps → New:

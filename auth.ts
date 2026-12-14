@@ -1,8 +1,14 @@
 import NextAuth from "next-auth";
 import GitHub from "next-auth/providers/github";
+import { authConfiguredIn, isAdminIn, unauthenticatedViewer, type Viewer } from "@/src/core/dev-viewer";
 
-/** True when GitHub OAuth is configured. Without it, dev runs anonymously; production refuses sessions. */
-export const authConfigured = !!(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET && process.env.AUTH_SECRET);
+export type { Viewer };
+
+/**
+ * True when GitHub OAuth is configured. Without it, an isolated local dev instance (local-file state) runs anonymously;
+ * anything else, including dev pointed at a state disk, refuses sessions and admin (src/core/dev-viewer.ts).
+ */
+export const authConfigured = authConfiguredIn(process.env);
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: authConfigured ? [GitHub] : [],
@@ -23,26 +29,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   },
 });
 
-export interface Viewer {
-  /** Stable id for per-user limits and session ownership, e.g. "gh:12345". */
-  id: string;
-  login: string;
-  dev?: boolean;
-}
-
-/** The signed-in user, a dev stand-in when auth isn't configured outside production, or null. */
+/** The signed-in user, the dev stand-in on an isolated local instance without sign-in, or null. */
 export async function viewer(): Promise<Viewer | null> {
-  if (!authConfigured) {
-    return process.env.NODE_ENV === "production" ? null : { id: "dev", login: "dev", dev: true };
-  }
+  if (!authConfigured) return unauthenticatedViewer();
   const s = (await auth()) as (Awaited<ReturnType<typeof auth>> & { ghId?: string; login?: string }) | null;
   if (!s?.ghId) return null;
   return { id: `gh:${s.ghId}`, login: s.login ?? "" };
 }
 
-export function isAdmin(v: Viewer | null): boolean {
-  if (!v) return false;
-  if (v.dev) return true;
-  const admins = (process.env.ADMIN_GITHUB_LOGINS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-  return admins.includes(v.login.toLowerCase());
-}
+export const isAdmin = (v: Viewer | null): boolean => isAdminIn(v);
